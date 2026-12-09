@@ -1,0 +1,13 @@
+name: Bug report
+description: The weather report is wrong or something doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Don't paste API keys or tokens.
+  - type: textarea
+    attributes:
+      label: What happened
+      description: What you expected, what you got, and the day and time.
+    validations:
+      required: true
