@@ -1,10 +1,10 @@
-"""Work weather from WindQuest and CEFAS: wind, gusts, lightning, waves and tides
-as a short report, with the CEFAS wave chart."""
+"""Work weather from WindQuest and CEFAS: wind, gusts, lightning, waves and tides,
+as plain data for a host to show its own way, with the CEFAS wave chart."""
 
 import contextlib
 import os
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from io import BytesIO
 from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -56,6 +56,108 @@ HEADINGS = (
     "NW",
     "NNW",
 )
+LIMITS = {"wave": (0.8, 1.3), "wind": (12.0, 18.0)}
+LIGHTNING = ("yellow", "amber", "red")
+
+
+@dataclass
+class SeaReading:
+    """One wave reading or forecast hour. height is the significant wave height in
+    metres; level is "green", "yellow" or "red" against the wave limits."""
+
+    time: datetime
+    height: float
+    heading: str | None
+    level: str
+
+
+@dataclass
+class Sea:
+    """The CEFAS buoy: its latest reading (today only) and the forecast hours.
+    available is False when CEFAS didn't answer."""
+
+    available: bool
+    now: SeaReading | None = None
+    forecast: list[SeaReading] = field(default_factory=list)
+    chart: bytes | None = None
+
+
+@dataclass
+class WindHour:
+    """One forecast hour. Speeds are in m/s; level is "green", "yellow" or "red"
+    against the wind limits."""
+
+    time: datetime
+    speed: float
+    gust: float
+    direction: str
+    level: str
+
+
+@dataclass
+class Lightning:
+    """A run of hours with lightning risk, at its highest level: "yellow", "amber"
+    or "red"."""
+
+    start: datetime
+    end: datetime
+    level: str
+
+
+@dataclass
+class Tide:
+    """A high or low water. kind is "High" or "Low"; height is in metres above
+    Chart Datum; station is the tide station it's for, such as "Ramsgate".
+    surge is the forecast storm surge at the wind location around that time, in
+    metres (None when it isn't known)."""
+
+    time: datetime
+    kind: str
+    height: float
+    station: str = ""
+    surge: float | None = None
+
+
+@dataclass
+class WaterLevel:
+    """The forecast water level for one hour, in metres above mean sea level:
+    the tide plus the surge, with the surge also on its own."""
+
+    time: datetime
+    level: float
+    surge: float
+
+
+@dataclass
+class WaterPoint:
+    """A WindQuest location with its hourly water levels."""
+
+    name: str
+    latitude: float
+    longitude: float
+    levels: list[WaterLevel] = field(default_factory=list)
+
+
+@dataclass
+class Forecast:
+    """WindQuest for one location: wind by hour, lightning risk and the tides.
+    available is False when WindQuest didn't answer."""
+
+    available: bool
+    location: str = ""
+    hours: list[WindHour] = field(default_factory=list)
+    lightning: list[Lightning] = field(default_factory=list)
+    tides: list[Tide] = field(default_factory=list)
+
+
+@dataclass
+class Weather:
+    """Today's or tomorrow's work weather. sea is None when no buoy is set up and
+    forecast is None when WindQuest isn't."""
+
+    tomorrow: bool
+    sea: Sea | None
+    forecast: Forecast | None
 
 
 def setup(env_prefix: str = "", **options: Any) -> None:
@@ -65,7 +167,7 @@ def setup(env_prefix: str = "", **options: Any) -> None:
     if unknown:
         raise TypeError(f"Unknown weather settings: {sorted(unknown)}")
     for name, var in ENV_VARS.items():
-        value = os.environ.get(f"{env_prefix}{var}")
+        value = (os.environ.get(f"{env_prefix}{var}") or "").strip()
         if value:
             setattr(SETTINGS, name, value)
     for name, value in options.items():
@@ -80,6 +182,7 @@ def cefas_page_url() -> str | None:
 
 
 def is_enabled() -> bool:
+    """Whether WindQuest or CEFAS is set up."""
     return bool(SETTINGS.cefas_buoy or SETTINGS.windquest_api_key)
 
 
@@ -108,12 +211,8 @@ async def fetch(
         return {"error": True, "status": 999, "message": str(e)}
 
 
-async def get_windquest_service() -> bool:
-    """Whether the WindQuest API answers with the configured key and token."""
-    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
-        return False
-
-    data = await fetch(
+async def _windquest() -> Any:
+    return await fetch(
         WINDQUEST_URL,
         params={
             "APIKey": SETTINGS.windquest_api_key,
@@ -122,6 +221,13 @@ async def get_windquest_service() -> bool:
         },
         timeout=WINDQUEST_TIMEOUT,
     )
+
+
+async def get_windquest_service() -> bool:
+    """Whether the WindQuest API answers with the configured key and token."""
+    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
+        return False
+    data = await _windquest()
     return bool(data) and not data.get("error") and bool(data.get("Forecast"))
 
 
@@ -144,53 +250,29 @@ async def _fetch_bytes(
         return None
 
 
-def _degrees_to_heading(deg: float) -> str:
-    return HEADINGS[round(deg / 22.5) % 16]
+def _level(value: float, kind: str) -> str:
+    amber, red = LIMITS[kind]
+    return "red" if value > red else "yellow" if value >= amber else "green"
 
 
-def _get_safety_emoji(value: float, kind: str = "wave") -> str:
-    if kind == "wind":
-        if value > 18:
-            return "🔴"
-        if value >= 12:
-            return "🟡"
-        return "🟢"
-    if value > 1.3:
-        return "🔴"
-    if value >= 0.8:
-        return "🟡"
-    return "🟢"
-
-
-def _parse_dt(raw_str: str) -> tuple[datetime, bool]:
+def _parse_dt(raw_str: str) -> datetime:
     if "T" in raw_str:
         dt = datetime.fromisoformat(raw_str.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
-        return dt, True
-    dt = datetime.strptime(raw_str, "%Y-%m-%d").replace(tzinfo=UTC)
-    return dt, False
+        return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+    return datetime.strptime(raw_str, "%Y-%m-%d").replace(tzinfo=UTC)
 
 
-async def _get_cefas_data(
-    brief: bool = False, hours: int = 6, tomorrow: bool = False
-) -> tuple[str | None, BytesIO | None]:
+async def _get_sea(hours: int = 6, tomorrow: bool = False, chart: bool = True) -> Sea:
     buoy = SETTINGS.cefas_buoy
-    if not buoy:
-        return None, None
-
-    text = "🌊 *Sea State*\n └ ⚠️ Service unavailable\n"
-    image = None
-
     res = await fetch(
         CEFAS_RESULTS_URL.format(buoy=buoy), headers=CEFAS_HEADERS, timeout=20
     )
     data = None if res.get("error") else res.get("value")
-
-    if data is not None:
+    if data is None:
+        sea = Sea(available=False)
+    else:
         local = ZoneInfo(SETTINGS.timezone)
-
-        rows = []
+        readings = []
         for r in data:
             vals = {}
             for p in r.get("results", []):
@@ -198,106 +280,109 @@ async def _get_cefas_data(
                     vals[p["identifier"]] = float(p["value"])
             if "Hm0" not in vals:
                 continue
-            dt, _ = _parse_dt(r["timestamp"])
-            dt = dt.astimezone(local)
-            rows.append((dt, r.get("isForecast", False), vals))
-
-        obs = sorted((x for x in rows if not x[1]), key=lambda x: x[0])
-        fc = sorted((x for x in rows if x[1]), key=lambda x: x[0])
-
-        def line(dt: datetime, v: dict[str, float]) -> str:
-            h = round(v["Hm0"], 2)
-            head = _degrees_to_heading(v["W_PDIR"]) if "W_PDIR" in v else "N/A"
-            return f" ├ {dt:%H:%M} {_get_safety_emoji(h)} {h}m · {head}"
-
+            height = round(vals["Hm0"], 2)
+            reading = SeaReading(
+                _parse_dt(r["timestamp"]).astimezone(local),
+                height,
+                HEADINGS[round(vals["W_PDIR"] / 22.5) % 16]
+                if "W_PDIR" in vals
+                else None,
+                _level(height, "wave"),
+            )
+            readings.append((r.get("isForecast", False), reading))
+        observed = sorted((x for f, x in readings if not f), key=lambda x: x.time)
+        forecast = sorted((x for f, x in readings if f), key=lambda x: x.time)
         if tomorrow:
             target = (datetime.now(local) + timedelta(days=1)).date()
-            lines = ["🌊 *Sea State — Tomorrow*  _(Met Office)_"]
-            count = 0
-            for dt, _, v in fc:
-                if dt.date() != target or dt.hour < 6 or dt.hour % 3:
-                    continue
-                lines.append(line(dt, v))
-                count += 1
-                if count >= hours:
-                    break
-            text = (
-                "🌊 *Sea State — Tomorrow*\n └ ⚠️ No forecast available.\n"
-                if len(lines) == 1
-                else "\n".join(
-                    [lines[0]] + lines[1:-1] + [lines[-1].replace(" ├ ", " └ ", 1)]
-                )
-                + "\n"
-            )
-
-        elif obs or fc:
-            lines = ["🌊 *Sea State*  _(Cefas / Met Office)_"]
-            if obs:
-                dt, _, v = obs[-1]
-                h = round(v["Hm0"], 2)
-                head = _degrees_to_heading(v["W_PDIR"]) if "W_PDIR" in v else "N/A"
-                lines.append(
-                    f" ├ Now: {_get_safety_emoji(h)} {h}m · {head}  _(buoy {dt:%H:%M})_"
-                )
-
-            now_hour = datetime.now(local).replace(minute=0, second=0, microsecond=0)
-            count = 0
-            for dt, _, v in fc:
-                if dt <= now_hour:
-                    continue
-                lines.append(line(dt, v))
-                count += 1
-                if count >= hours:
-                    break
-
-            lines[-1] = lines[-1].replace(" ├ ", " └ ", 1)
-            text = "\n".join(lines) + "\n"
+            picked = [
+                x
+                for x in forecast
+                if x.time.date() == target and x.time.hour >= 6 and not x.time.hour % 3
+            ]
+            sea = Sea(available=True, forecast=picked[:hours])
         else:
-            text = "🌊 *Sea State*\n └ ⚠️ No data available right now.\n"
-
-    if not brief:
-        now = datetime.now(ZoneInfo("UTC"))
-        params = {
-            "parameterCode": "Hm0",
-            "start": (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S"),
-            "end": (now + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%S"),
-            "showForecast": "true",
-            "showWQ": "true",
-            "multi": "false",
-        }
-        img = await _fetch_bytes(
+            now_hour = datetime.now(local).replace(minute=0, second=0, microsecond=0)
+            sea = Sea(
+                available=True,
+                now=observed[-1] if observed else None,
+                forecast=[x for x in forecast if x.time > now_hour][:hours],
+            )
+    if chart:
+        now = datetime.now(UTC)
+        sea.chart = await _fetch_bytes(
             CEFAS_CHART_URL.format(buoy=buoy),
             headers=CEFAS_HEADERS,
-            params=params,
+            params={
+                "parameterCode": "Hm0",
+                "start": (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S"),
+                "end": (now + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%S"),
+                "showForecast": "true",
+                "showWQ": "true",
+                "multi": "false",
+            },
             timeout=20,
         )
-        if img:
-            image = BytesIO(img)
-            image.name = "sea_state.png"
-
-    return text, image
+    return sea
 
 
-async def _get_windquest_data(
-    hours: int = 6, location: str | None = None, tomorrow: bool = False
-) -> str | None:
-    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
-        return None
-    location = location or SETTINGS.windquest_location
-
-    data = await fetch(
-        WINDQUEST_URL,
-        params={
-            "APIKey": SETTINGS.windquest_api_key,
-            "APIToken": SETTINGS.windquest_api_token,
-            "Rand": "0",
-        },
-        timeout=WINDQUEST_TIMEOUT,
+def _tides(data: dict) -> list[Tide]:
+    local = ZoneInfo(SETTINGS.timezone)
+    station = next(
+        (
+            str(m["Tides"].get("LocationName") or "")
+            for m in data.get("MetaData", [])
+            if isinstance(m.get("Tides"), dict)
+        ),
+        "",
     )
+    tides = []
+    for x in data.get("TidalForecast", []):
+        tide = x.get("Tides", {})
+        try:
+            when = (
+                datetime.strptime(tide["ValidDate"], "%Y-%m-%d %H:%M:%S")
+                .replace(tzinfo=UTC)
+                .astimezone(local)
+            )
+            height = float(tide["Height"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        kind = "High" if tide.get("EventType") == "HighWater" else "Low"
+        tides.append(Tide(when, kind, height, station))
+    return sorted(tides, key=lambda t: t.time)
 
+
+def _water_levels(wqf: dict) -> list[WaterLevel]:
+    local = ZoneInfo(SETTINGS.timezone)
+    levels = []
+    for t, level, surge in zip(
+        wqf.get("ValidTime", "").split(","),
+        wqf.get("StillWaterLevel", "").split(","),
+        wqf.get("SeaSurge", "").split(","),
+        strict=False,
+    ):
+        try:
+            levels.append(
+                WaterLevel(
+                    datetime.strptime(t.strip(), "%Y-%m-%d %H:%M").replace(
+                        tzinfo=local
+                    ),
+                    float(level),
+                    float(surge),
+                )
+            )
+        except ValueError:
+            continue
+    return levels
+
+
+async def _get_forecast(
+    hours: int = 6, location: str | None = None, tomorrow: bool = False
+) -> Forecast:
+    location = location or SETTINGS.windquest_location
+    data = await _windquest()
     if not data or data.get("error"):
-        return None
-
+        return Forecast(available=False, location=location or "")
     forecasts = data.get("Forecast", [])
     loc = (
         (
@@ -310,126 +395,134 @@ async def _get_windquest_data(
         or (forecasts[0] if forecasts else None)
     )
     if not loc:
-        return None
+        return Forecast(available=False, location=location or "")
 
     wqf = loc["WindQuestForecast"]
-    times = wqf["ValidTime"].split(",")
-    spd = wqf["WindSpeed_ms"].split(",")
-    gst = wqf["GustSpeed_ms"].split(",")
-    dirs = wqf["WindDirection"].split(",")
-    lgt = wqf["LightningRisk"].split(",")
-
     local = ZoneInfo(SETTINGS.timezone)
-    now = datetime.now(local).replace(minute=0, second=0, microsecond=0, tzinfo=None)
-    target = (now + timedelta(days=1)).date() if tomorrow else None
-
-    header = (
-        "💨 *Wind — Tomorrow*" if tomorrow else f"💨 *Wind — {loc['Location']['Name']}*"
-    )
-    lines = [f"{header}  _(WindQuest)_"]
-    rank = {"Yellow": 1, "Amber": 2, "Red": 3}
-    windows = []
-    run = None
-    count = 0
-    for t, s, g, d, lr in zip(times, spd, gst, dirs, lgt, strict=False):
+    now = datetime.now(local).replace(minute=0, second=0, microsecond=0)
+    target = (now + timedelta(days=1)).date()
+    picked: list[WindHour] = []
+    lightning: list[Lightning] = []
+    run: Lightning | None = None
+    for t, s, g, d, lr in zip(
+        wqf["ValidTime"].split(","),
+        wqf["WindSpeed_ms"].split(","),
+        wqf["GustSpeed_ms"].split(","),
+        wqf["WindDirection"].split(","),
+        wqf["LightningRisk"].split(","),
+        strict=False,
+    ):
         try:
-            dt = datetime.strptime(t.strip(), "%Y-%m-%d %H:%M")
+            when = datetime.strptime(t.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=local)
         except ValueError:
             continue
         if tomorrow:
-            if dt.date() != target or dt.hour < 6 or dt.hour % 3:
+            if when.date() != target or when.hour < 6 or when.hour % 3:
                 continue
-        elif dt < now:
+        elif when < now:
             continue
-        ms = round(float(s), 1)
-        gms = round(float(g), 1)
-        lines.append(
-            f" ├ {dt:%H:%M} {_get_safety_emoji(ms, 'wind')} {ms}m/s (gust {gms}) · {d}"
+        speed = round(float(s), 1)
+        picked.append(
+            WindHour(when, speed, round(float(g), 1), d, _level(speed, "wind"))
         )
-        lvl = lr.strip()
-        if lvl in rank:
+        risk = lr.strip().lower()
+        if risk in LIGHTNING:
             if run is None:
-                run = [dt, dt, lvl]
+                run = Lightning(when, when, risk)
             else:
-                run[1] = dt
-                if rank[lvl] > rank[run[2]]:
-                    run[2] = lvl
+                run.end = when
+                if LIGHTNING.index(risk) > LIGHTNING.index(run.level):
+                    run.level = risk
         elif run:
-            windows.append(run)
+            lightning.append(run)
             run = None
-        count += 1
-        if count >= hours:
+        if len(picked) >= hours:
             break
     if run:
-        windows.append(run)
+        lightning.append(run)
 
-    if len(lines) > 1:
-        lines[-1] = lines[-1].replace(" ├ ", " └ ", 1)
-        wind_text = "\n".join(lines) + "\n"
-    else:
-        wind_text = ""
-
-    colour = {"Yellow": "🟡", "Amber": "🟠", "Red": "🔴"}
-    wlines = []
-    for start, end, lvl in windows:
-        span = f"{start:%H:%M}" if start == end else f"{start:%H:%M}–{end:%H:%M}"
-        wlines.append(f"*⚡ Lightning risk {colour[lvl]} {span}*")
-    lightning_text = "\n".join(wlines) + "\n" if wlines else ""
-
-    utc = ZoneInfo("UTC")
-    now_local = datetime.now(local)
-    events = []
-    for x in data.get("TidalForecast", []):
-        tide = x.get("Tides", {})
-        try:
-            dt = (
-                datetime.strptime(tide["ValidDate"], "%Y-%m-%d %H:%M:%S")
-                .replace(tzinfo=utc)
-                .astimezone(local)
+    levels = _water_levels(wqf)
+    tides = [
+        Tide(
+            t.time,
+            t.kind,
+            round(t.height, 1),
+            t.station,
+            round(
+                min(levels, key=lambda w: abs(w.time - t.time)).surge,
+                1,
             )
-            h = round(float(tide["Height"]), 1)
+            if levels
+            and min(abs(w.time - t.time) for w in levels) <= timedelta(hours=1)
+            else None,
+        )
+        for t in _tides(data)
+    ]
+    if tomorrow:
+        tides = [t for t in tides if t.time.date() == target]
+    else:
+        after = datetime.now(local)
+        tides = sorted(
+            (
+                t
+                for t in (
+                    next((t for t in tides if t.kind == k and t.time > after), None)
+                    for k in ("High", "Low")
+                )
+                if t
+            ),
+            key=lambda t: t.time,
+        )
+    return Forecast(True, loc["Location"]["Name"], picked, lightning, tides)
+
+
+async def get_tides() -> list[Tide]:
+    """Every high and low water WindQuest forecasts, oldest first, at full
+    precision. Empty when WindQuest isn't set up or doesn't answer."""
+    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
+        return []
+    data = await _windquest()
+    if not data or data.get("error"):
+        return []
+    return _tides(data)
+
+
+async def get_water_levels() -> list[WaterPoint]:
+    """Every WindQuest location with its position and hourly water level (tide plus
+    surge, in metres above mean sea level). Empty when WindQuest isn't set up or
+    doesn't answer."""
+    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
+        return []
+    data = await _windquest()
+    if not data or data.get("error"):
+        return []
+    points = []
+    for f in data.get("Forecast", []):
+        place = f.get("Location", {})
+        try:
+            points.append(
+                WaterPoint(
+                    place["Name"],
+                    float(place["Coordinates"]["Latitude"]),
+                    float(place["Coordinates"]["Longitude"]),
+                    _water_levels(f.get("WindQuestForecast", {})),
+                )
+            )
         except (KeyError, ValueError, TypeError):
             continue
-        kind = "High" if tide.get("EventType") == "HighWater" else "Low"
-        events.append((dt, kind, h))
-    events.sort(key=lambda e: e[0])
-
-    if tomorrow:
-        picks = [e for e in events if e[0].date() == target]
-    else:
-        nh = next((e for e in events if e[1] == "High" and e[0] > now_local), None)
-        nl = next((e for e in events if e[1] == "Low" and e[0] > now_local), None)
-        picks = sorted([e for e in (nh, nl) if e], key=lambda e: e[0])
-
-    if picks:
-        tlines = [
-            "🌙 *Tides — Tomorrow*  _(WindQuest)_"
-            if tomorrow
-            else "🌙 *Tides*  _(WindQuest)_"
-        ]
-        for dt, kind, h in picks:
-            tlines.append(f" ├ {kind} {dt:%H:%M} · {h}m")
-        tlines[-1] = tlines[-1].replace(" ├ ", " └ ", 1)
-        tide_text = "\n".join(tlines) + "\n"
-    else:
-        tide_text = ""
-
-    out = tide_text
-    if wind_text:
-        out += ("\n" if out else "") + wind_text
-    if lightning_text:
-        out += "\n" + lightning_text
-    return out or None
+    return points
 
 
 async def get_weather(
-    tomorrow: bool = False, brief: bool = False
-) -> tuple[str, BytesIO | None]:
-    sea, image = await _get_cefas_data(brief=brief, tomorrow=tomorrow)
-    wind = await _get_windquest_data(tomorrow=tomorrow)
-
-    parts = [p for p in (sea, wind) if p]
-    if not parts:
-        return "🌊 *Weather*\n └ ⚠️ No weather data available right now.\n", None
-
-    return "\n".join(parts) + "\n", image
+    tomorrow: bool = False, chart: bool = True, hours: int = 6
+) -> Weather:
+    """Today's work weather, or tomorrow's from 06:00 every three hours: up to
+    hours of wind and waves, lightning risk, the next tides and, unless chart is
+    False, the CEFAS wave chart as PNG bytes."""
+    return Weather(
+        tomorrow,
+        await _get_sea(hours, tomorrow, chart) if SETTINGS.cefas_buoy else None,
+        await _get_forecast(hours, tomorrow=tomorrow)
+        if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
+        else None,
+    )

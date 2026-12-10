@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "weather-assist"
 version = "1.0.0"
-description = "Work weather for wind turbine technicians: WindQuest wind, gusts and lightning, CEFAS waves and tides, as a short report with a wave chart."
+description = "Work weather for wind turbine technicians: WindQuest wind, gusts, lightning and tides, and CEFAS waves, as plain data with the wave chart."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
