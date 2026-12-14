@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/Adz1DoubleD/weather-assist/compare/v2.0.0...v2.1.0) (2026-12-14)
+
+
+### Features
+
+* shared work-weather page layout (weather_html and STYLE) ([#3](https://github.com/Adz1DoubleD/weather-assist/issues/3)) ([f246fb1](https://github.com/Adz1DoubleD/weather-assist/commit/f246fb1449a22b7b83e28d8c8429051ebb9ecaea))
+
 ## [2.0.0](https://github.com/Adz1DoubleD/weather-assist/compare/v1.0.0...v2.0.0) (2026-12-10)
 
 
