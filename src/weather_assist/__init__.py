@@ -526,3 +526,6 @@ async def get_weather(
         if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
         else None,
     )
+
+
+from weather_assist.page import STYLE, weather_html  # noqa: E402, F401

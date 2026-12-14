@@ -1,0 +1,162 @@
+"""The work weather as part of a web page, so every site shows it the same way.
+
+weather_html() gives the cards for one day; STYLE is the CSS only these cards
+need. The host page supplies the rest of its look (.card, .note, .muted, tables,
+headings and buttons) and these colours as CSS variables: --good, --warn,
+--danger, --muted and --line."""
+
+import base64
+import html
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from weather_assist import Weather
+
+SURGE_SHOWN = 0.2
+LEVELS = {"green": "Within limits", "yellow": "Near the limit", "red": "Over the limit"}
+
+STYLE = """
+.level { white-space: nowrap; }
+.level::before {
+  content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px;
+  border-radius: 50%; background: var(--muted); vertical-align: 1px;
+}
+.level.green::before { background: var(--good); }
+.level.yellow::before { background: var(--warn); }
+.level.red::before { background: var(--danger); }
+.alert { border-left: 4px solid var(--warn); }
+.alert.red { border-left-color: var(--danger); }
+.weather .now { margin: 0 0 8px; font-size: 1.1rem; display: flex; flex-wrap: wrap;
+  align-items: center; justify-content: space-between; gap: 8px 12px; }
+.weather .now a.button { margin: 0 0 0 auto; }
+.weather img { display: block; width: 100%; height: auto; margin-top: 12px;
+  border-radius: 10px; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0;
+  font-size: 13px; }
+"""
+
+
+def weather_html(
+    report: "Weather", tomorrow: bool = False, cefas_url: str | None = None
+) -> str:
+    """The sea state, wind, lightning risk and tides for one day, as page HTML.
+    cefas_url adds a View on Cefas button by the buoy reading. Empty when there
+    is nothing to show."""
+    sea, wind = report.sea, report.forecast
+    body = (
+        "<div class='card note alert "
+        + ("red" if any(x.level == "red" for x in wind.lightning) else "yellow")
+        + "'><b>Lightning risk</b>"
+        + "".join(
+            f"<br>{x.level.capitalize()}: {x.start:%H:%M}"
+            + (f"–{x.end:%H:%M}" if x.end != x.start else "")
+            for x in wind.lightning
+        )
+        + "</div>"
+        if wind is not None and wind.lightning
+        else ""
+    )
+    if sea is not None:
+        cefas = (
+            "<a class='button quiet small' href='"
+            + html.escape(cefas_url)
+            + "' rel='noopener noreferrer'>View on Cefas</a>"
+            if cefas_url
+            else ""
+        )
+        body += (
+            "<h2>Sea state</h2><div class='card weather'>"
+            + (
+                "<p class='now'><span>"
+                + (
+                    f"<b>Now</b> <span class='level {sea.now.level}'>"
+                    f"{sea.now.height:.2f} m</span> "
+                    + (f"{sea.now.heading} · " if sea.now.heading else "")
+                    + f"<span class='muted'>buoy at {sea.now.time:%H:%M}</span>"
+                    if sea.now
+                    else ""
+                )
+                + f"</span>{cefas}</p>"
+                if sea.now or cefas
+                else ""
+            )
+            + (
+                "The wave buoy isn't answering right now."
+                if not sea.available
+                else "No wave forecast for tomorrow yet."
+                if tomorrow and not sea.forecast
+                else "No wave readings right now."
+                if not (sea.now or sea.forecast)
+                else (
+                    "<div class='table'><table><tr><th>Time</th><th>Waves</th>"
+                    "<th>From</th></tr>"
+                    + "".join(
+                        f"<tr><td>{x.time:%H:%M}</td><td><span class='level "
+                        f"{x.level}'>{x.height:.2f} m</span></td>"
+                        f"<td>{x.heading or ''}</td></tr>"
+                        for x in sea.forecast
+                    )
+                    + "</table></div>"
+                    if sea.forecast
+                    else ""
+                )
+            )
+        )
+        body += (
+            "<img src='data:image/png;base64,"
+            + base64.b64encode(sea.chart).decode()
+            + "' alt='Wave height chart from the buoy'>"
+            if sea.chart
+            else ""
+        ) + "</div>"
+    if wind is not None:
+        body += (
+            "<h2>Wind</h2><div class='card weather'>"
+            + (
+                "WindQuest isn't answering right now."
+                if not wind.available
+                else "No wind forecast for this time."
+                if not wind.hours
+                else "<div class='table'><table><tr><th>Time</th><th>Wind</th>"
+                "<th>Gust</th><th>From</th></tr>"
+                + "".join(
+                    f"<tr><td>{h.time:%H:%M}</td><td><span class='level {h.level}'>"
+                    f"{h.speed:.1f} m/s</span></td><td>{h.gust:.1f} m/s</td>"
+                    f"<td>{html.escape(h.direction)}</td></tr>"
+                    for h in wind.hours
+                )
+                + "</table></div>"
+            )
+            + "</div>"
+        )
+        if wind.tides:
+            body += (
+                "<h2>Tides"
+                + (
+                    f" · {html.escape(wind.tides[0].station)}"
+                    if wind.tides[0].station
+                    else ""
+                )
+                + "</h2><div class='card'><ul class='plain'>"
+                + "".join(
+                    f"<li><b>{t.kind} water</b> {t.time:%H:%M} · {t.height:.1f} m"
+                    + (
+                        f" <span class='muted'>· surge {t.surge:+.1f} m</span>"
+                        if t.surge is not None and abs(t.surge) >= SURGE_SHOWN
+                        else ""
+                    )
+                    + "</li>"
+                    for t in wind.tides
+                )
+                + "</ul></div>"
+            )
+    if "level " in body:
+        body += (
+            "<p class='muted key'>"
+            + " ".join(
+                f"<span class='level {level}'>{label}</span>"
+                for level, label in LEVELS.items()
+            )
+            + "</p>"
+        )
+    return body
