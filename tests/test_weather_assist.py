@@ -462,9 +462,9 @@ async def test_no_water_levels_without_windquest(monkeypatch, set_payload):
 
 
 @pytest.mark.asyncio
-async def test_each_hour_has_hub_wind_and_waves_with_the_hub_height(set_payload):
+async def test_wind_is_at_hub_height_when_windquest_gives_it(set_payload):
     f = wqf(hours_today(19, 20), [10, 10], [12, 12], ["SW", "SW"], ["Green"] * 2)
-    f["WindSpeedHeight_ms"] = "13.04,14.0"
+    f["WindSpeedHeight_ms"] = "13.04,18.1"
     f["GustSpeedHeight_ms"] = "17.96,19.0"
     f["SignificantWaveHeight"] = "0.7,1.4"
     data = payload([loc("Site 1", f)])
@@ -475,10 +475,10 @@ async def test_each_hour_has_hub_wind_and_waves_with_the_hub_height(set_payload)
 
     assert forecast.hub_height == 90
     assert [
-        (h.hub_speed, h.hub_gust, h.waves, h.wave_level) for h in forecast.hours
+        (h.speed, h.gust, h.level, h.waves, h.wave_level) for h in forecast.hours
     ] == [
-        (13.0, 18.0, 0.7, "green"),
-        (14.0, 19.0, 1.4, "red"),
+        (13.0, 18.0, "yellow", 0.7, "green"),
+        (18.1, 19.0, "red", 1.4, "red"),
     ]
 
 

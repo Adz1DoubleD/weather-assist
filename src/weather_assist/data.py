@@ -28,19 +28,17 @@ class Sea:
 
 @dataclass
 class WindHour:
-    """One forecast hour. Speeds are in m/s; level is "green", "yellow" or "red"
-    against the wind limits. hub_speed and hub_gust are at the hub height on your
-    WindQuest account; waves is the significant wave height in metres, with
-    wave_level against the wave limits. Each is None when WindQuest doesn't give
-    it."""
+    """One forecast hour. Speeds are in m/s, at the hub height on your WindQuest
+    account when it gives one (see Forecast.hub_height), otherwise WindQuest's
+    standard wind; level is "green", "yellow" or "red" against the wind limits.
+    waves is the significant wave height in metres, with wave_level against the
+    wave limits, or None when WindQuest doesn't give it."""
 
     time: datetime
     speed: float
     gust: float
     direction: str
     level: str
-    hub_speed: float | None = None
-    hub_gust: float | None = None
     waves: float | None = None
     wave_level: str | None = None
 
@@ -93,8 +91,10 @@ class WaterPoint:
 @dataclass
 class Forecast:
     """WindQuest for one location: wind by hour, lightning, icing and fog risk,
-    the tides, the hub height in metres and that day's sunrise and sunset (like
-    "07:54"). available is False when WindQuest didn't answer."""
+    the tides, and that day's sunrise and sunset (like "07:54"). hub_height is
+    the height in metres the wind speeds are for, or None when they're
+    WindQuest's standard wind. available is False when WindQuest didn't
+    answer."""
 
     available: bool
     location: str = ""

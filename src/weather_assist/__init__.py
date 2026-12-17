@@ -341,6 +341,7 @@ async def _get_forecast(
         "fog": [],
     }
     open_runs: dict[str, Lightning | None] = dict.fromkeys(runs)
+    all_at_hub = True
     for i, (t, s, g, d, lr) in enumerate(
         zip(
             wqf["ValidTime"].split(","),
@@ -360,7 +361,6 @@ async def _get_forecast(
                 continue
         elif when < now:
             continue
-        speed = round(float(s), 1)
         hub_speed, hub_gust, waves, visibility = (
             (numbers[name][i : i + 1] or [None])[0]
             for name in (
@@ -370,15 +370,17 @@ async def _get_forecast(
                 "Visibility",
             )
         )
+        if hub_speed is None or hub_gust is None:
+            hub_speed, hub_gust = float(s), float(g)
+            all_at_hub = False
+        speed = round(hub_speed, 1)
         picked.append(
             WindHour(
                 when,
                 speed,
-                round(float(g), 1),
+                round(hub_gust, 1),
                 d,
                 _level(speed, "wind"),
-                None if hub_speed is None else round(hub_speed, 1),
-                None if hub_gust is None else round(hub_gust, 1),
                 None if waves is None else round(waves, 1),
                 None if waves is None else _level(round(waves, 1), "wave"),
             )
@@ -474,7 +476,7 @@ async def _get_forecast(
         runs["turbine_icing"],
         runs["ground_icing"],
         runs["fog"],
-        hub_height if any(h.hub_speed is not None for h in picked) else None,
+        hub_height if picked and all_at_hub else None,
         sunrise,
         sunset,
     )
