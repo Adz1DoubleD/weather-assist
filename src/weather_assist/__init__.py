@@ -71,6 +71,7 @@ LIMITS = {"wave": (1.1, 1.5), "wind": (12.0, 15.0)}
 LIGHTNING = ("yellow", "amber", "red")
 FOG = [1.0, 0.2]
 DAYS = 7
+LATEST: dict[str, Forecast] = {}
 
 
 def setup(env_prefix: str = "", **options: Any) -> None:
@@ -545,6 +546,8 @@ async def get_weather(
         if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
         else None
     )
+    if not day and forecast is not None and forecast.available:
+        LATEST["today"] = forecast
     return Weather(
         day == 1,
         await _get_sea(hours, day, chart) if SETTINGS.cefas_buoy else None,
@@ -559,4 +562,5 @@ from weather_assist.page import (  # noqa: E402, F401
     day_from,
     day_title,
     weather_html,
+    weather_tile,
 )

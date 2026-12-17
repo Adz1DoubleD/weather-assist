@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 from freezegun import freeze_time
@@ -286,6 +286,35 @@ def test_each_day_this_week_gets_a_button_and_a_title(monkeypatch):
     assert "<a class='chip on' href='/weather' aria-current=page>Today</a>" in plain
     assert "href='/weather?day=tomorrow'" in plain
     assert titles == ["today", "tomorrow", "on Sunday"]
+
+
+def test_the_tile_counts_the_alerts_still_to_come_today(monkeypatch):
+    def utc(hour):
+        return at(hour).replace(tzinfo=UTC)
+
+    monkeypatch.setattr(wa.SETTINGS, "timezone", "UTC")
+    monkeypatch.setitem(
+        wa.LATEST,
+        "today",
+        wa.Forecast(
+            available=True,
+            lightning=[wa.Lightning(utc(13), utc(15), "amber")],
+            fog=[wa.Lightning(utc(6), utc(8), "yellow")],
+            ground_icing=[wa.Lightning(utc(18), utc(19), "red")],
+        ),
+    )
+    with freeze_time("2026-12-14 14:20:00"):
+        tile = wa.weather_tile()
+    with freeze_time("2026-12-15 09:00:00"):
+        tomorrow = wa.weather_tile("/w")
+
+    assert tile == {
+        "title": "Weather Assist",
+        "sub": "Sea state, wind and tides",
+        "href": "/weather-assist",
+        "note": "2 alerts",
+    }
+    assert (tomorrow["href"], tomorrow["note"]) == ("/w", "")
 
 
 def test_without_windquest_waves_the_sea_card_is_as_before():

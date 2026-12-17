@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from weather_assist import DAYS, FOG, SETTINGS
+from weather_assist import DAYS, FOG, LATEST, SETTINGS
 
 if TYPE_CHECKING:
     from weather_assist.data import Weather
@@ -39,6 +39,31 @@ STYLE = """
 .key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0;
   font-size: 13px; }
 """
+
+
+def weather_tile(href: str | None = None) -> dict[str, str]:
+    """A tile for a host's home page that opens the work weather, as
+    {"title": ..., "sub": ..., "href": ..., "note": ...}. href defaults to
+    /weather-assist. note is "2 alerts" while lightning, icing or fog alerts from
+    today's last get_weather() are still to come today, else ""."""
+    now = datetime.now(ZoneInfo(SETTINGS.timezone)).replace(
+        minute=0, second=0, microsecond=0
+    )
+    forecast = LATEST.get("today")
+    waiting = sum(
+        1
+        for kind in ("lightning", "turbine_icing", "ground_icing", "fog")
+        if forecast is not None
+        and any(
+            x.end >= now and x.end.date() == now.date() for x in getattr(forecast, kind)
+        )
+    )
+    return {
+        "title": "Weather Assist",
+        "sub": "Sea state, wind and tides",
+        "href": href or "/weather-assist",
+        "note": f"{waiting} alert{'s' if waiting != 1 else ''}" if waiting else "",
+    }
 
 
 def day_from(asked: str | None) -> int:
