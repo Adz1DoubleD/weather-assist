@@ -13,8 +13,6 @@ from zoneinfo import ZoneInfo
 
 from weather_assist import DAYS, FOG, LATEST, SETTINGS
 
-from weather_assist import FOG
-
 if TYPE_CHECKING:
     from weather_assist.data import Weather
 
