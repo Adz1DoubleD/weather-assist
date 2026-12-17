@@ -17,7 +17,7 @@ Tests mock WindQuest and CEFAS, so they need no API keys or network.
 
 ## Rules
 
-- **No host imports.** The package works on its own: no Telegram, no website code. Hosts add their own buttons or pages around `get_weather()`.
+- **No host imports.** The package works on its own: no Telegram, no website code. Anything every site shows the same way (the weather cards, the day buttons, the home-page tile) lives here as HTML or data; hosts only place it on their own pages.
 - **Errors go to Sentry.** Only catch an exception where there's a real fallback.
 - **No secrets in the repo.** API keys and tokens come from settings or environment variables.
 
