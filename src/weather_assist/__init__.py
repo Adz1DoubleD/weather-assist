@@ -11,9 +11,11 @@ from zoneinfo import ZoneInfo
 import aiohttp
 import sentry_sdk
 
-from weather_assist.data import (
+from weather_assist.data import (  # noqa: F401
     Forecast,
     Lightning,
+    Outlook,
+    OutlookDay,
     Sea,
     SeaReading,
     Tide,
@@ -549,4 +551,5 @@ async def get_weather(
     )
 
 
-from weather_assist.page import STYLE, weather_html  # noqa: E402, F401
+from weather_assist.outlook import get_outlook  # noqa: E402, F401
+from weather_assist.page import STYLE, outlook_html, weather_html  # noqa: E402, F401

@@ -1,7 +1,7 @@
 """The work weather as part of a web page, so every site shows it the same way.
 
-weather_html() gives the cards for one day; STYLE is the CSS only these cards
-need. The host page supplies the rest of its look (.card, .note, .muted, tables,
+weather_html() gives the cards for one day and outlook_html() for the week ahead;
+STYLE is the CSS only these cards need. The host page supplies the rest of its look (.card, .note, .muted, tables,
 headings and buttons) and these colours as CSS variables: --good, --warn,
 --danger, --muted and --line."""
 
@@ -12,10 +12,23 @@ from typing import TYPE_CHECKING
 from weather_assist import FOG
 
 if TYPE_CHECKING:
-    from weather_assist.data import Weather
+    from weather_assist.data import Outlook, Weather
 
 SURGE_SHOWN = 0.2
 LEVELS = {"green": "Within limits", "yellow": "Near the limit", "red": "Over the limit"}
+KEY = (
+    "<p class='muted key'>"
+    + " ".join(
+        f"<span class='level {level}'>{label}</span>" for level, label in LEVELS.items()
+    )
+    + "</p>"
+)
+ALERTS = {
+    "lightning": "Lightning risk",
+    "turbine_icing": "Turbine icing risk",
+    "ground_icing": "Ground icing risk",
+    "fog": "Poor visibility",
+}
 FOG_LEVELS = {"yellow": "Under 1 km"}
 
 STYLE = """
@@ -34,6 +47,7 @@ STYLE = """
 .weather .now a.button { margin: 0 0 0 auto; }
 .weather img { display: block; width: 100%; height: auto; margin-top: 12px;
   border-radius: 10px; }
+.week th, .week td { white-space: nowrap; }
 .key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0;
   font-size: 13px; }
 """
@@ -69,12 +83,7 @@ def weather_html(
         for title, runs in (
             ()
             if wind is None
-            else (
-                ("Lightning risk", wind.lightning),
-                ("Turbine icing risk", wind.turbine_icing),
-                ("Ground icing risk", wind.ground_icing),
-                ("Poor visibility", wind.fog),
-            )
+            else ((title, getattr(wind, kind)) for kind, title in ALERTS.items())
         )
         if runs
     )
@@ -231,13 +240,120 @@ def weather_html(
                 )
                 + "</ul></div>"
             )
-    if "level " in body:
-        body += (
-            "<p class='muted key'>"
-            + " ".join(
-                f"<span class='level {level}'>{label}</span>"
-                for level, label in LEVELS.items()
+    return body + (KEY if "level " in body else "")
+
+
+def outlook_html(outlook: "Outlook") -> str:
+    """The week ahead as page HTML: an alert card for each risk with the days it
+    touches, then a table of each day's highest figures. Empty when neither
+    WindQuest nor CEFAS is set up."""
+    if outlook.windquest is None and outlook.cefas is None:
+        return ""
+    days = outlook.days
+    hub = any(d.hub_speed is not None for d in days)
+    cefas = any(d.cefas is not None for d in days)
+    waves = any(d.waves is not None for d in days)
+    body = "".join(
+        "<div class='card note alert "
+        + ("red" if any(d.risks[kind] == "red" for d in hit) else "yellow")
+        + f"'><b>{title}</b>"
+        + "".join(
+            f"<br>{d.day:%a %d}: "
+            + (
+                (
+                    f"Under {FOG[1] * 1000:.0f} m"
+                    if d.risks[kind] == "red"
+                    else FOG_LEVELS.get(d.risks[kind], d.risks[kind].capitalize())
+                )
+                if kind == "fog"
+                else d.risks[kind].capitalize()
+            )
+            for d in hit
+        )
+        + "</div>"
+        for kind, title in ALERTS.items()
+        for hit in [[d for d in days if kind in d.risks]]
+        if hit
+    )
+    body += (
+        "<h2>Week ahead</h2><div class='card weather'>"
+        + (
+            "<p>WindQuest isn't answering right now.</p>"
+            if outlook.windquest is False
+            else ""
+        )
+        + (
+            "<p>The wave buoy isn't answering right now.</p>"
+            if outlook.cefas is False
+            else ""
+        )
+        + (
+            "<div class='table'><table class='week'><tr><th>Day</th><th>Wind</th>"
+            "<th>Gust</th>"
+            + (
+                f"<th>At {outlook.hub_height} m</th>"
+                if hub and outlook.hub_height
+                else "<th>At hub</th>"
+                if hub
+                else ""
+            )
+            + ("<th>Cefas</th>" if cefas else "")
+            + (f"<th>{'WindQuest' if cefas else 'Waves'}</th>" if waves else "")
+            + "</tr>"
+            + "".join(
+                f"<tr><td>{d.day:%a %d}</td><td>"
+                + (
+                    f"<span class='level {d.level}'>{d.wind:.1f}</span>"
+                    if d.wind is not None
+                    else ""
+                )
+                + "</td><td>"
+                + (f"{d.gust:.1f}" if d.gust is not None else "")
+                + "</td>"
+                + (
+                    "<td>"
+                    + (
+                        f"{d.hub_speed:.1f} / {d.hub_gust:.1f}"
+                        if d.hub_speed is not None and d.hub_gust is not None
+                        else f"{d.hub_speed:.1f}"
+                        if d.hub_speed is not None
+                        else ""
+                    )
+                    + "</td>"
+                    if hub
+                    else ""
+                )
+                + "".join(
+                    f"<td><span class='level {x.level}'>{x.height:.{places}f}"
+                    "</span></td>"
+                    if x is not None
+                    else "<td></td>"
+                    for x, places, shown in (
+                        (d.cefas, 2, cefas),
+                        (d.waves, 1, waves),
+                    )
+                    if shown
+                )
+                + "</tr>"
+                for d in days
+            )
+            + "</table></div>"
+            + f"<p class='muted'>The highest each day from {outlook.start:02d}:00 "
+            f"to {outlook.end:02d}:00, today from now on. Wind in m/s, waves in "
+            "metres."
+            + (" At hub height: wind / gust." if hub else "")
+            + (
+                " Cefas is the buoy's forecast; WindQuest is the forecast for "
+                "your site."
+                if cefas and waves
+                else ""
             )
             + "</p>"
+            if days
+            else "<p>No forecast for the week right now.</p>"
+            if outlook.windquest is not False and outlook.cefas is not False
+            else ""
         )
-    return body
+        + "</div>"
+    )
+    return body + (KEY if "level " in body else "")
