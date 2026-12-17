@@ -98,7 +98,7 @@ def test_icing_and_fog_get_their_own_alerts():
 
 
 def test_hub_wind_daylight_and_waves_without_a_buoy():
-    hour = wa.WindHour(at(12), 11.0, 15.5, "SW", "green", 1.2, "yellow")
+    hour = wa.WindHour(at(12), 9.5, 12.25, "SW", "green", 11.0, 15.5, 1.2, "yellow")
     page = wa.weather_html(
         report(
             sea=None,
@@ -113,11 +113,12 @@ def test_hub_wind_daylight_and_waves_without_a_buoy():
     )
 
     assert "<p class='muted'>Daylight 07:54–15:45</p>" in page
-    assert "<th>Wind (90 m)</th><th>Gust (90 m)</th><th>Waves</th><th>From</th>" in page
+    assert "<th>Gust</th><th>At 90 m</th><th>Waves</th><th>From</th>" in page
     assert (
-        "11.0 m/s</span></td><td>15.5 m/s</td>"
-        "<td><span class='level yellow'>1.2 m</span></td>" in page
+        "<td>11.0 / 15.5 m/s</td><td><span class='level yellow'>1.2 m</span></td>"
+        in page
     )
+    assert "At hub height: wind / gust." in page
 
 
 def test_with_a_buoy_the_wind_table_leaves_waves_to_the_sea_card():
@@ -126,5 +127,5 @@ def test_with_a_buoy_the_wind_table_leaves_waves_to_the_sea_card():
     )
     page = wa.weather_html(report(forecast=wa.Forecast(available=True, hours=[hour])))
 
-    assert "<th>Wind</th><th>Gust</th><th>From</th>" in page
-    assert "Daylight" not in page
+    assert "<th>Gust</th><th>From</th>" in page
+    assert "Daylight" not in page and "At hub" not in page

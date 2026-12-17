@@ -126,7 +126,7 @@ def weather_html(
             else ""
         ) + "</div>"
     if wind is not None:
-        at = f" ({wind.hub_height} m)" if wind.hub_height else ""
+        hub = any(h.hub_speed is not None for h in wind.hours)
         waves = sea is None and any(h.waves is not None for h in wind.hours)
         body += (
             "<h2>Wind</h2><div class='card weather'>"
@@ -140,13 +140,33 @@ def weather_html(
                 if not wind.available
                 else "No wind forecast for this time."
                 if not wind.hours
-                else f"<div class='table'><table><tr><th>Time</th><th>Wind{at}</th>"
-                f"<th>Gust{at}</th>"
+                else "<div class='table'><table><tr><th>Time</th><th>Wind</th>"
+                "<th>Gust</th>"
+                + (
+                    f"<th>At {wind.hub_height} m</th>"
+                    if hub and wind.hub_height
+                    else "<th>At hub</th>"
+                    if hub
+                    else ""
+                )
                 + ("<th>Waves</th>" if waves else "")
                 + "<th>From</th></tr>"
                 + "".join(
                     f"<tr><td>{h.time:%H:%M}</td><td><span class='level {h.level}'>"
                     f"{h.speed:.1f} m/s</span></td><td>{h.gust:.1f} m/s</td>"
+                    + (
+                        "<td>"
+                        + (
+                            f"{h.hub_speed:.1f} / {h.hub_gust:.1f} m/s"
+                            if h.hub_speed is not None and h.hub_gust is not None
+                            else f"{h.hub_speed:.1f} m/s"
+                            if h.hub_speed is not None
+                            else ""
+                        )
+                        + "</td>"
+                        if hub
+                        else ""
+                    )
                     + (
                         f"<td><span class='level {h.wave_level}'>{h.waves:.1f} m"
                         "</span></td>"
@@ -159,6 +179,7 @@ def weather_html(
                     for h in wind.hours
                 )
                 + "</table></div>"
+                + ("<p class='muted'>At hub height: wind / gust.</p>" if hub else "")
             )
             + "</div>"
         )
