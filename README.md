@@ -22,16 +22,20 @@ weather_assist.setup(timezone="Europe/London")  # reads the settings below too
 
 weather = await weather_assist.get_weather()  # today
 weather = await weather_assist.get_weather(tomorrow=True)  # from 06:00, 3-hourly
+weather = await weather_assist.get_weather(day=3)  # three days from today, the same way
 weather = await weather_assist.get_weather(chart=False)  # without the wave chart
 ```
+
+`day` goes up to `weather_assist.DAYS - 1` (6), the week WindQuest forecasts. CEFAS's wave forecast runs about five days, so later days have WindQuest's waves only.
 
 `get_weather()` returns a `Weather`:
 
 | Field | What it is |
 |---|---|
 | `tomorrow` | Whether it's tomorrow's |
-| `sea` | A `Sea`, or `None` when no buoy is set up: `available` (False when CEFAS didn't answer), `now` (the latest buoy reading, today only), `forecast` (up to six `SeaReading`s) and `chart` (the wave chart as PNG bytes, or `None`) |
-| `forecast` | A `Forecast`, or `None` when WindQuest isn't set up: `available`, `location`, `hours` (up to six `WindHour`s), `lightning`, `turbine_icing`, `ground_icing` and `fog` (runs of risk, each a `Lightning`), `tides` (today the next high and low water, tomorrow that day's), `hub_height` (m, from your WindQuest account, or `None`), `sunrise` and `sunset` (like `07:54`, or `None`) and `waves` (WindQuest's wave forecast as `SeaReading`s, for the same hours plus one more so it covers the CEFAS forecast hours) |
+| `day` | How many days from today it's for |
+| `sea` | A `Sea`, or `None` when no buoy is set up: `available` (False when CEFAS didn't answer), `now` (the latest buoy reading, today only), `forecast` (up to six `SeaReading`s) and `chart` (the wave chart as PNG bytes, today only, or `None`) |
+| `forecast` | A `Forecast`, or `None` when WindQuest isn't set up: `available`, `location`, `hours` (up to six `WindHour`s), `lightning`, `turbine_icing`, `ground_icing` and `fog` (runs of risk, each a `Lightning`), `tides` (today the next high and low water, a later day that day's), `hub_height` (m, from your WindQuest account, or `None`), `sunrise` and `sunset` (like `07:54`, or `None`) and `waves` (WindQuest's wave forecast as `SeaReading`s, for the same hours plus one more so it covers the CEFAS forecast hours) |
 
 Each `SeaReading` has `time`, `height` (m), `heading` (like `SW`, or `None`) and `level`. Each `WindHour` has `time`, `speed` and `gust` (m/s), `direction` and `level`, and, when WindQuest gives them, `hub_speed` and `hub_gust` (m/s at the hub height). Each `Lightning` has `start`, `end` and `level` (`yellow`, `amber` or `red`); for `fog`, `yellow` is visibility under 1 km and `red` under 200 m. Each `Tide` has `time`, `kind` (`High` or `Low`), `height` (m above Chart Datum) and `station`, the tide station WindQuest gives tides for on your account (such as `Ramsgate`), which may not be where your wind locations are. In `get_weather()` each `Tide` also has `surge`: the forecast storm surge at the wind location around that time, in metres, or `None`. Times are in the `TIMEZONE`.
 
@@ -41,7 +45,9 @@ Also:
 - `await weather_assist.get_windquest_service()`: whether WindQuest answers with your key, for health checks.
 - `weather_assist.cefas_page_url()`: the buoy's WaveNet page, for a link.
 - `await weather_assist.get_tides()`: every high and low water WindQuest forecasts, oldest first, as `Tide`s at full precision. Empty when WindQuest isn't set up or doesn't answer. For working out tide heights between them yourself, such as when a boat can reach a shallow spot.
-- `weather_assist.weather_html(weather, tomorrow=False, cefas_url=None)`: the whole work weather (lightning, icing and poor visibility alerts, sea state with CEFAS's and WindQuest's wave forecasts side by side and the chart, wind with daylight and hub-height wind (and WindQuest's waves when there's no buoy), tides and a colour key) as HTML cards for a web page, so every site shows it the same way. Add `weather_assist.STYLE` to the page's CSS. The page supplies its own `.card`, `.note`, `.muted`, tables and buttons, and these colours as CSS variables: `--good`, `--warn`, `--danger`, `--muted` and `--line`. `cefas_url` adds a View on Cefas button beside the buoy reading.
+- `weather_assist.weather_html(weather, tomorrow=False, cefas_url=None)`: the whole work weather (lightning, icing and poor visibility alerts; sea state with WindQuest's wave forecast and, where the buoy's forecast reaches, CEFAS's beside it; on today, a Cefas buoy card with the latest reading and the chart; wind with daylight and hub-height wind; tides; and a colour key) as HTML cards for a web page, so every site shows it the same way. Add `weather_assist.STYLE` to the page's CSS. The page supplies its own `.card`, `.note`, `.muted`, tables and buttons, and these colours as CSS variables: `--good`, `--warn`, `--danger`, `--muted` and `--line`. `cefas_url` adds a View on Cefas button beside the buoy reading.
+- `weather_assist.weather_tile(href=None)`: a tile for a host's home page, as `{"title", "sub", "href", "note"}`, like the other plug-ins' tiles. `href` defaults to `/weather-assist`. `note` is `2 alerts` while lightning, icing or fog alerts from today's last `get_weather()` are still to come today, else empty, so the host can light the tile up.
+- `weather_assist.day_buttons(day, url)`: a button for each day this week (Today, Tomorrow, then the days by name, like `Sat`) as `<nav class='chips'>` with `<a class='chip'>` links, the one for `day` marked `on`. Each links to `url` with `day=` added; `weather_assist.day_from(request.query.get("day"))` reads it back as the `day` for `get_weather()`, and `weather_assist.day_title(day)` gives `today`, `tomorrow` or `on Saturday` for a heading.
 - `await weather_assist.get_water_levels()`: every WindQuest location as a `WaterPoint` (`name`, `latitude`, `longitude`) with its hourly `levels`: each a `WaterLevel` with `time`, `level` (tide plus surge, in metres above mean sea level, not Chart Datum) and `surge`. Better than the tide station for a spot out at sea, because it's forecast there and includes the surge. Empty when WindQuest isn't set up or doesn't answer.
 
 ## Settings
