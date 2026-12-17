@@ -1,16 +1,17 @@
 """The work weather as part of a web page, so every site shows it the same way.
 
-weather_html() gives the cards for one day; STYLE is the CSS only these cards
-need. The host page supplies the rest of its look (.card, .note, .muted, tables,
-headings and buttons) and these colours as CSS variables: --good, --warn,
---danger, --muted and --line."""
+weather_html() gives the cards for one day and day_buttons() the buttons to pick
+the day; STYLE is the CSS only these cards need. The host page supplies the rest
+of its look (.card, .note, .muted, .chips, tables, headings and buttons) and these
+colours as CSS variables: --good, --warn, --danger, --muted and --line."""
 
 import base64
 import html
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
-from weather_assist import FOG
+from weather_assist import DAYS, FOG, SETTINGS
 
 if TYPE_CHECKING:
     from weather_assist.data import Weather
@@ -38,6 +39,64 @@ STYLE = """
 .key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 0;
   font-size: 13px; }
 """
+
+
+def day_from(asked: str | None) -> int:
+    """The day a page's day= value asks for, in days from today: "tomorrow" or a
+    number up to DAYS - 1. Anything else is today, 0."""
+    return (
+        1
+        if asked == "tomorrow"
+        else int(asked)
+        if asked and asked.isdigit() and int(asked) < DAYS
+        else 0
+    )
+
+
+def day_title(day: int) -> str:
+    """The day for a heading: "today", "tomorrow" or "on Saturday"."""
+    return (
+        "today"
+        if day == 0
+        else "tomorrow"
+        if day == 1
+        else f"on {datetime.now(ZoneInfo(SETTINGS.timezone)) + timedelta(days=day):%A}"
+    )
+
+
+def day_buttons(day: int, url: str) -> str:
+    """A button for each day this week, Today and Tomorrow then the days by name,
+    with day on. Each links to url with day= added (none for today), which
+    day_from() reads back."""
+    today = datetime.now(ZoneInfo(SETTINGS.timezone))
+    return (
+        "<nav class='chips' aria-label='Day'>"
+        + "".join(
+            f"<a class='chip{' on' if d == day else ''}' href='"
+            + html.escape(
+                url
+                + (
+                    ""
+                    if d == 0
+                    else ("&" if "?" in url else "?")
+                    + ("day=tomorrow" if d == 1 else f"day={d}")
+                )
+            )
+            + "'"
+            + (" aria-current=page" if d == day else "")
+            + ">"
+            + (
+                "Today"
+                if d == 0
+                else "Tomorrow"
+                if d == 1
+                else f"{today + timedelta(days=d):%a}"
+            )
+            + "</a>"
+            for d in range(DAYS)
+        )
+        + "</nav>"
+    )
 
 
 def weather_html(

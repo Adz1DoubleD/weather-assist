@@ -553,4 +553,10 @@ async def get_weather(
     )
 
 
-from weather_assist.page import STYLE, weather_html  # noqa: E402, F401
+from weather_assist.page import (  # noqa: E402, F401
+    STYLE,
+    day_buttons,
+    day_from,
+    day_title,
+    weather_html,
+)

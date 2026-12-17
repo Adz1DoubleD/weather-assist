@@ -1,6 +1,7 @@
 from datetime import datetime
 
 import pytest
+from freezegun import freeze_time
 
 import weather_assist as wa
 
@@ -256,6 +257,35 @@ def test_the_buoys_latest_reading_fills_the_hour_before_its_forecast():
         "<td><span class='level yellow'>1.10 m</span></td><td>S</td>" in page
     )
     assert "Cefas is the buoy's, and at 14:00 its latest reading." in page
+
+
+@pytest.mark.parametrize(
+    ("asked", "day"),
+    [(None, 0), ("", 0), ("tomorrow", 1), ("1", 1), ("6", 6), ("7", 0), ("x", 0)],
+)
+def test_day_from_reads_the_days_buttons_link_to(asked, day):
+    assert wa.day_from(asked) == day
+
+
+def test_each_day_this_week_gets_a_button_and_a_title(monkeypatch):
+    monkeypatch.setattr(wa.SETTINGS, "timezone", "UTC")
+    with freeze_time("2026-12-17 10:00:00"):
+        buttons = wa.day_buttons(3, "/weather?where=work")
+        plain = wa.day_buttons(0, "/weather")
+        titles = [wa.day_title(d) for d in (0, 1, 3)]
+
+    assert buttons.startswith(
+        "<nav class='chips' aria-label='Day'>"
+        "<a class='chip' href='/weather?where=work'>Today</a>"
+        "<a class='chip' href='/weather?where=work&amp;day=tomorrow'>Tomorrow</a>"
+        "<a class='chip' href='/weather?where=work&amp;day=2'>Sat</a>"
+        "<a class='chip on' href='/weather?where=work&amp;day=3' "
+        "aria-current=page>Sun</a>"
+    )
+    assert buttons.endswith(">Wed</a></nav>")
+    assert "<a class='chip on' href='/weather' aria-current=page>Today</a>" in plain
+    assert "href='/weather?day=tomorrow'" in plain
+    assert titles == ["today", "tomorrow", "on Sunday"]
 
 
 def test_without_windquest_waves_the_sea_card_is_as_before():
