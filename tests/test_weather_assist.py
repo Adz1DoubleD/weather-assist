@@ -459,3 +459,75 @@ async def test_no_water_levels_without_windquest(monkeypatch, set_payload):
 
     monkeypatch.setattr(wq.SETTINGS, "windquest_api_key", None)
     assert await wq.get_water_levels() == []
+
+
+@pytest.mark.asyncio
+async def test_each_hour_has_hub_wind_and_waves_with_the_hub_height(set_payload):
+    f = wqf(hours_today(19, 20), [10, 10], [12, 12], ["SW", "SW"], ["Green"] * 2)
+    f["WindSpeedHeight_ms"] = "13.04,14.0"
+    f["GustSpeedHeight_ms"] = "17.96,19.0"
+    f["SignificantWaveHeight"] = "0.7,1.4"
+    data = payload([loc("Site 1", f)])
+    data["MetaData"][0]["WindHeight"] = "90"
+    set_payload(data)
+    with freeze_time(FROZEN):
+        forecast = await wq._get_forecast()
+
+    assert forecast.hub_height == 90
+    assert [
+        (h.hub_speed, h.hub_gust, h.waves, h.wave_level) for h in forecast.hours
+    ] == [
+        (13.0, 18.0, 0.7, "green"),
+        (14.0, 19.0, 1.4, "red"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_without_the_extra_figures_the_hours_are_as_before(set_payload):
+    f = wqf(hours_today(19), [10], [12], ["SW"], ["Green"])
+    data = payload([loc("Site 1", f)])
+    data["MetaData"][0]["WindHeight"] = "90"
+    set_payload(data)
+    with freeze_time(FROZEN):
+        forecast = await wq._get_forecast()
+
+    assert forecast.hours[0] == wq.WindHour(
+        forecast.hours[0].time, 10.0, 12.0, "SW", "green"
+    )
+    assert forecast.hub_height is None
+    assert forecast.sunrise is None and forecast.turbine_icing == forecast.fog == []
+
+
+@pytest.mark.asyncio
+async def test_icing_and_fog_come_in_runs_like_lightning(set_payload):
+    f = wqf(hours_today(19, 20, 21, 22), [10] * 4, [12] * 4, ["SW"] * 4, ["Green"] * 4)
+    f["TurbineIcingRisk"] = "Yellow,Amber,Green,Green"
+    f["GroundIcingRisk"] = "Green,Green,Green,Red"
+    f["Visibility"] = "24,0.8,0.1,5"
+    set_payload(payload([loc("Site 1", f)]))
+    with freeze_time(FROZEN):
+        forecast = await wq._get_forecast()
+
+    def spans(runs):
+        return [(f"{x.start:%H:%M}", f"{x.end:%H:%M}", x.level) for x in runs]
+
+    assert spans(forecast.turbine_icing) == [("19:00", "20:00", "amber")]
+    assert spans(forecast.ground_icing) == [("22:00", "22:00", "red")]
+    assert spans(forecast.fog) == [("20:00", "21:00", "red")]
+    assert forecast.lightning == []
+
+
+@pytest.mark.parametrize(("tomorrow", "daylight"), [(False, "07:40"), (True, "07:42")])
+@pytest.mark.asyncio
+async def test_sunrise_and_sunset_are_for_the_day_shown(
+    set_payload, tomorrow, daylight
+):
+    times = ["2026-10-22 00:00", *hours_today(19), "2026-10-23 06:00"]
+    f = wqf(times, [10] * 3, [12] * 3, ["SW"] * 3, ["Green"] * 3)
+    f["DaySummaries"] = {"SunRise": "07:40,07:42", "SunSet": "17:50,17:48"}
+    set_payload(payload([loc("Site 1", f)]))
+    with freeze_time(FROZEN):
+        forecast = await wq._get_forecast(tomorrow=tomorrow)
+
+    assert forecast.sunrise == daylight
+    assert forecast.sunset == ("17:48" if tomorrow else "17:50")

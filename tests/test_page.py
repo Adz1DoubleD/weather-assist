@@ -77,3 +77,55 @@ def test_red_lightning_makes_the_alert_red_and_the_style_covers_it():
     assert "alert red'><b>Lightning risk</b><br>Red: 13:00</div>" in page
     for rule in (".level.red::before", ".alert.red", ".weather img", ".key"):
         assert rule in wa.STYLE
+
+
+def test_icing_and_fog_get_their_own_alerts():
+    page = wa.weather_html(
+        report(
+            forecast=wa.Forecast(
+                available=True,
+                turbine_icing=[wa.Lightning(at(6), at(8), "yellow")],
+                ground_icing=[wa.Lightning(at(7), at(7), "red")],
+                fog=[wa.Lightning(at(9), at(10), "yellow")],
+            )
+        )
+    )
+
+    assert "alert yellow'><b>Turbine icing risk</b><br>Yellow: 06:00–08:00" in page
+    assert "alert red'><b>Ground icing risk</b><br>Red: 07:00</div>" in page
+    assert "alert yellow'><b>Poor visibility</b><br>Under 1 km: 09:00–10:00" in page
+    assert "Lightning risk" not in page
+
+
+def test_hub_wind_daylight_and_waves_without_a_buoy():
+    hour = wa.WindHour(at(12), 9.5, 12.25, "SW", "green", 11.0, 15.5, 1.2, "yellow")
+    page = wa.weather_html(
+        report(
+            sea=None,
+            forecast=wa.Forecast(
+                available=True,
+                hours=[hour],
+                hub_height=90,
+                sunrise="07:54",
+                sunset="15:45",
+            ),
+        )
+    )
+
+    assert "<p class='muted'>Daylight 07:54–15:45</p>" in page
+    assert "<th>Gust</th><th>At 90 m</th><th>Waves</th><th>From</th>" in page
+    assert (
+        "<td>11.0 / 15.5 m/s</td><td><span class='level yellow'>1.2 m</span></td>"
+        in page
+    )
+    assert "At hub height: wind / gust." in page
+
+
+def test_with_a_buoy_the_wind_table_leaves_waves_to_the_sea_card():
+    hour = wa.WindHour(
+        at(12), 9.5, 12.25, "SW", "green", waves=1.2, wave_level="yellow"
+    )
+    page = wa.weather_html(report(forecast=wa.Forecast(available=True, hours=[hour])))
+
+    assert "<th>Gust</th><th>From</th>" in page
+    assert "Daylight" not in page and "At hub" not in page

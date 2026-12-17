@@ -10,10 +10,11 @@ import html
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from weather_assist import Weather
+    from weather_assist.data import Weather
 
 SURGE_SHOWN = 0.2
 LEVELS = {"green": "Within limits", "yellow": "Near the limit", "red": "Over the limit"}
+FOG_LEVELS = {"yellow": "Under 1 km", "red": "Under 200 m"}
 
 STYLE = """
 .level { white-space: nowrap; }
@@ -43,18 +44,33 @@ def weather_html(
     cefas_url adds a View on Cefas button by the buoy reading. Empty when there
     is nothing to show."""
     sea, wind = report.sea, report.forecast
-    body = (
+    body = "".join(
         "<div class='card note alert "
-        + ("red" if any(x.level == "red" for x in wind.lightning) else "yellow")
-        + "'><b>Lightning risk</b>"
+        + ("red" if any(x.level == "red" for x in runs) else "yellow")
+        + f"'><b>{title}</b>"
         + "".join(
-            f"<br>{x.level.capitalize()}: {x.start:%H:%M}"
+            "<br>"
+            + (
+                FOG_LEVELS.get(x.level, x.level.capitalize())
+                if title == "Poor visibility"
+                else x.level.capitalize()
+            )
+            + f": {x.start:%H:%M}"
             + (f"–{x.end:%H:%M}" if x.end != x.start else "")
-            for x in wind.lightning
+            for x in runs
         )
         + "</div>"
-        if wind is not None and wind.lightning
-        else ""
+        for title, runs in (
+            ()
+            if wind is None
+            else (
+                ("Lightning risk", wind.lightning),
+                ("Turbine icing risk", wind.turbine_icing),
+                ("Ground icing risk", wind.ground_icing),
+                ("Poor visibility", wind.fog),
+            )
+        )
+        if runs
     )
     if sea is not None:
         cefas = (
@@ -110,22 +126,60 @@ def weather_html(
             else ""
         ) + "</div>"
     if wind is not None:
+        hub = any(h.hub_speed is not None for h in wind.hours)
+        waves = sea is None and any(h.waves is not None for h in wind.hours)
         body += (
             "<h2>Wind</h2><div class='card weather'>"
+            + (
+                f"<p class='muted'>Daylight {wind.sunrise}–{wind.sunset}</p>"
+                if wind.available and wind.sunrise and wind.sunset
+                else ""
+            )
             + (
                 "WindQuest isn't answering right now."
                 if not wind.available
                 else "No wind forecast for this time."
                 if not wind.hours
                 else "<div class='table'><table><tr><th>Time</th><th>Wind</th>"
-                "<th>Gust</th><th>From</th></tr>"
+                "<th>Gust</th>"
+                + (
+                    f"<th>At {wind.hub_height} m</th>"
+                    if hub and wind.hub_height
+                    else "<th>At hub</th>"
+                    if hub
+                    else ""
+                )
+                + ("<th>Waves</th>" if waves else "")
+                + "<th>From</th></tr>"
                 + "".join(
                     f"<tr><td>{h.time:%H:%M}</td><td><span class='level {h.level}'>"
                     f"{h.speed:.1f} m/s</span></td><td>{h.gust:.1f} m/s</td>"
-                    f"<td>{html.escape(h.direction)}</td></tr>"
+                    + (
+                        "<td>"
+                        + (
+                            f"{h.hub_speed:.1f} / {h.hub_gust:.1f} m/s"
+                            if h.hub_speed is not None and h.hub_gust is not None
+                            else f"{h.hub_speed:.1f} m/s"
+                            if h.hub_speed is not None
+                            else ""
+                        )
+                        + "</td>"
+                        if hub
+                        else ""
+                    )
+                    + (
+                        f"<td><span class='level {h.wave_level}'>{h.waves:.1f} m"
+                        "</span></td>"
+                        if waves and h.waves is not None
+                        else "<td></td>"
+                        if waves
+                        else ""
+                    )
+                    + f"<td>{html.escape(h.direction)}</td></tr>"
                     for h in wind.hours
                 )
                 + "</table></div>"
+                + ("<p class='muted'>At hub height: wind / gust.</p>" if hub else "")
             )
             + "</div>"
         )
