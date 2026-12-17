@@ -3,7 +3,6 @@ as plain data for a host to show its own way, with the CEFAS wave chart."""
 
 import contextlib
 import os
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +10,18 @@ from zoneinfo import ZoneInfo
 
 import aiohttp
 import sentry_sdk
+
+from weather_assist.data import (
+    Forecast,
+    Lightning,
+    Sea,
+    SeaReading,
+    Tide,
+    WaterLevel,
+    WaterPoint,
+    Weather,
+    WindHour,
+)
 
 SETTINGS = SimpleNamespace(
     cefas_buoy=None,
@@ -56,108 +67,9 @@ HEADINGS = (
     "NW",
     "NNW",
 )
-LIMITS = {"wave": (0.8, 1.3), "wind": (12.0, 18.0)}
+LIMITS = {"wave": (1.1, 1.5), "wind": (12.0, 15.0)}
 LIGHTNING = ("yellow", "amber", "red")
-
-
-@dataclass
-class SeaReading:
-    """One wave reading or forecast hour. height is the significant wave height in
-    metres; level is "green", "yellow" or "red" against the wave limits."""
-
-    time: datetime
-    height: float
-    heading: str | None
-    level: str
-
-
-@dataclass
-class Sea:
-    """The CEFAS buoy: its latest reading (today only) and the forecast hours.
-    available is False when CEFAS didn't answer."""
-
-    available: bool
-    now: SeaReading | None = None
-    forecast: list[SeaReading] = field(default_factory=list)
-    chart: bytes | None = None
-
-
-@dataclass
-class WindHour:
-    """One forecast hour. Speeds are in m/s; level is "green", "yellow" or "red"
-    against the wind limits."""
-
-    time: datetime
-    speed: float
-    gust: float
-    direction: str
-    level: str
-
-
-@dataclass
-class Lightning:
-    """A run of hours with lightning risk, at its highest level: "yellow", "amber"
-    or "red"."""
-
-    start: datetime
-    end: datetime
-    level: str
-
-
-@dataclass
-class Tide:
-    """A high or low water. kind is "High" or "Low"; height is in metres above
-    Chart Datum; station is the tide station it's for, such as "Ramsgate".
-    surge is the forecast storm surge at the wind location around that time, in
-    metres (None when it isn't known)."""
-
-    time: datetime
-    kind: str
-    height: float
-    station: str = ""
-    surge: float | None = None
-
-
-@dataclass
-class WaterLevel:
-    """The forecast water level for one hour, in metres above mean sea level:
-    the tide plus the surge, with the surge also on its own."""
-
-    time: datetime
-    level: float
-    surge: float
-
-
-@dataclass
-class WaterPoint:
-    """A WindQuest location with its hourly water levels."""
-
-    name: str
-    latitude: float
-    longitude: float
-    levels: list[WaterLevel] = field(default_factory=list)
-
-
-@dataclass
-class Forecast:
-    """WindQuest for one location: wind by hour, lightning risk and the tides.
-    available is False when WindQuest didn't answer."""
-
-    available: bool
-    location: str = ""
-    hours: list[WindHour] = field(default_factory=list)
-    lightning: list[Lightning] = field(default_factory=list)
-    tides: list[Tide] = field(default_factory=list)
-
-
-@dataclass
-class Weather:
-    """Today's or tomorrow's work weather. sea is None when no buoy is set up and
-    forecast is None when WindQuest isn't."""
-
-    tomorrow: bool
-    sea: Sea | None
-    forecast: Forecast | None
+FOG = [1.0, 0.2]
 
 
 def setup(env_prefix: str = "", **options: Any) -> None:
@@ -383,6 +295,16 @@ async def _get_forecast(
     data = await _windquest()
     if not data or data.get("error"):
         return Forecast(available=False, location=location or "")
+    for m in data.get("MetaData", []):
+        limits = m.get("WeatherWarningLimits") or {}
+        for kind, name in (("wind", "WindLimits"), ("wave", "SigWaveLimits")):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                LIMITS[kind] = (
+                    float(limits[f"{name}Amber"]),
+                    float(limits[f"{name}Red"]),
+                )
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            FOG[1] = float(limits["VisibilityLimitsRed"])
     forecasts = data.get("Forecast", [])
     loc = (
         (
@@ -402,15 +324,43 @@ async def _get_forecast(
     now = datetime.now(local).replace(minute=0, second=0, microsecond=0)
     target = (now + timedelta(days=1)).date()
     picked: list[WindHour] = []
-    lightning: list[Lightning] = []
-    run: Lightning | None = None
-    for t, s, g, d, lr in zip(
-        wqf["ValidTime"].split(","),
-        wqf["WindSpeed_ms"].split(","),
-        wqf["GustSpeed_ms"].split(","),
-        wqf["WindDirection"].split(","),
-        wqf["LightningRisk"].split(","),
-        strict=False,
+    sea: list[SeaReading] = []
+    numbers: dict[str, list[float | None]] = {}
+    for name in (
+        "WindSpeedHeight_ms",
+        "GustSpeedHeight_ms",
+        "SignificantWaveHeight",
+        "Visibility",
+    ):
+        numbers[name] = []
+        for raw in str(wqf.get(name) or "").split(","):
+            try:
+                numbers[name].append(float(raw))
+            except ValueError:
+                numbers[name].append(None)
+    icing = {
+        name: str(wqf.get(key) or "").split(",")
+        for name, key in (
+            ("turbine_icing", "TurbineIcingRisk"),
+            ("ground_icing", "GroundIcingRisk"),
+        )
+    }
+    runs: dict[str, list[Lightning]] = {
+        "lightning": [],
+        "turbine_icing": [],
+        "ground_icing": [],
+        "fog": [],
+    }
+    open_runs: dict[str, Lightning | None] = dict.fromkeys(runs)
+    for i, (t, s, g, d, lr) in enumerate(
+        zip(
+            wqf["ValidTime"].split(","),
+            wqf["WindSpeed_ms"].split(","),
+            wqf["GustSpeed_ms"].split(","),
+            wqf["WindDirection"].split(","),
+            wqf["LightningRisk"].split(","),
+            strict=False,
+        )
     ):
         try:
             when = datetime.strptime(t.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=local)
@@ -421,25 +371,80 @@ async def _get_forecast(
                 continue
         elif when < now:
             continue
-        speed = round(float(s), 1)
-        picked.append(
-            WindHour(when, speed, round(float(g), 1), d, _level(speed, "wind"))
-        )
-        risk = lr.strip().lower()
-        if risk in LIGHTNING:
-            if run is None:
-                run = Lightning(when, when, risk)
-            else:
-                run.end = when
-                if LIGHTNING.index(risk) > LIGHTNING.index(run.level):
-                    run.level = risk
-        elif run:
-            lightning.append(run)
-            run = None
+        waves = (numbers["SignificantWaveHeight"][i : i + 1] or [None])[0]
+        if waves is not None:
+            sea.append(
+                SeaReading(when, round(waves, 1), None, _level(round(waves, 1), "wave"))
+            )
         if len(picked) >= hours:
             break
-    if run:
-        lightning.append(run)
+        speed = round(float(s), 1)
+        hub_speed, hub_gust, visibility = (
+            (numbers[name][i : i + 1] or [None])[0]
+            for name in (
+                "WindSpeedHeight_ms",
+                "GustSpeedHeight_ms",
+                "Visibility",
+            )
+        )
+        picked.append(
+            WindHour(
+                when,
+                speed,
+                round(float(g), 1),
+                d,
+                _level(speed, "wind"),
+                None if hub_speed is None else round(hub_speed, 1),
+                None if hub_gust is None else round(hub_gust, 1),
+            )
+        )
+        risks = {
+            "lightning": lr.strip().lower(),
+            **{
+                name: (values[i : i + 1] or [""])[0].strip().lower()
+                for name, values in icing.items()
+            },
+            "fog": ""
+            if visibility is None
+            else "red"
+            if visibility < FOG[1]
+            else "yellow"
+            if visibility < FOG[0]
+            else "",
+        }
+        for kind, risk in risks.items():
+            run = open_runs[kind]
+            if risk in LIGHTNING:
+                if run is None:
+                    open_runs[kind] = Lightning(when, when, risk)
+                else:
+                    run.end = when
+                    if LIGHTNING.index(risk) > LIGHTNING.index(run.level):
+                        run.level = risk
+            elif run:
+                runs[kind].append(run)
+                open_runs[kind] = None
+    for kind, run in open_runs.items():
+        if run:
+            runs[kind].append(run)
+
+    hub_height = None
+    for m in data.get("MetaData", []):
+        with contextlib.suppress(TypeError, ValueError):
+            hub_height = hub_height or int(float(m.get("WindHeight")))
+    sunrise = sunset = None
+    with contextlib.suppress(ValueError, IndexError):
+        day = (
+            (target if tomorrow else now.date())
+            - datetime.strptime(
+                wqf["ValidTime"].split(",")[0].strip()[:10], "%Y-%m-%d"
+            ).date()
+        ).days
+        summaries = wqf.get("DaySummaries") or {}
+        rises = str(summaries.get("SunRise") or "").split(",")
+        sets = str(summaries.get("SunSet") or "").split(",")
+        if day >= 0 and rises[day].strip() and sets[day].strip():
+            sunrise, sunset = rises[day].strip(), sets[day].strip()
 
     levels = _water_levels(wqf)
     tides = [
@@ -473,7 +478,20 @@ async def _get_forecast(
             ),
             key=lambda t: t.time,
         )
-    return Forecast(True, loc["Location"]["Name"], picked, lightning, tides)
+    return Forecast(
+        True,
+        loc["Location"]["Name"],
+        picked,
+        runs["lightning"],
+        tides,
+        runs["turbine_icing"],
+        runs["ground_icing"],
+        runs["fog"],
+        hub_height if any(h.hub_speed is not None for h in picked) else None,
+        sunrise,
+        sunset,
+        sea,
+    )
 
 
 async def get_tides() -> list[Tide]:
@@ -519,12 +537,15 @@ async def get_weather(
     """Today's work weather, or tomorrow's from 06:00 every three hours: up to
     hours of wind and waves, lightning risk, the next tides and, unless chart is
     False, the CEFAS wave chart as PNG bytes."""
+    forecast = (
+        await _get_forecast(hours, tomorrow=tomorrow)
+        if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
+        else None
+    )
     return Weather(
         tomorrow,
         await _get_sea(hours, tomorrow, chart) if SETTINGS.cefas_buoy else None,
-        await _get_forecast(hours, tomorrow=tomorrow)
-        if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
-        else None,
+        forecast,
     )
 
 

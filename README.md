@@ -2,10 +2,10 @@
 
 Work weather for wind turbine technicians, as plain data you can show in a bot, a website or a morning briefing:
 
-- **WindQuest**: wind speed, gusts and direction by the hour, lightning risk, and the high and low waters.
+- **WindQuest**: wind speed, gusts and direction by the hour (also at hub height), wave height, lightning, icing and fog risk, sunrise and sunset, and the high and low waters.
 - **CEFAS WaveNet**: wave height and direction from a wave buoy, its forecast, and its wave chart.
 
-Wind and waves come with a level, `green`, `yellow` or `red`, against the usual working limits (wind 12 and 18 m/s, waves 0.8 and 1.3 m). It has no formatting, Telegram or website code of its own: each app shows the data its own way.
+Wind and waves come with a level, `green`, `yellow` or `red`, against the limits set on your WindQuest account (read each time WindQuest answers; until then wind 12 and 15 m/s, waves 1.1 and 1.5 m). The CEFAS buoy uses the same limits, and poor visibility turns red below the account's visibility limit (200 m until WindQuest answers). It has no formatting, Telegram or website code of its own: each app shows the data its own way.
 
 ## Install
 
@@ -31,9 +31,9 @@ weather = await weather_assist.get_weather(chart=False)  # without the wave char
 |---|---|
 | `tomorrow` | Whether it's tomorrow's |
 | `sea` | A `Sea`, or `None` when no buoy is set up: `available` (False when CEFAS didn't answer), `now` (the latest buoy reading, today only), `forecast` (up to six `SeaReading`s) and `chart` (the wave chart as PNG bytes, or `None`) |
-| `forecast` | A `Forecast`, or `None` when WindQuest isn't set up: `available`, `location`, `hours` (up to six `WindHour`s), `lightning` (runs of `Lightning` risk) and `tides` (today the next high and low water, tomorrow that day's) |
+| `forecast` | A `Forecast`, or `None` when WindQuest isn't set up: `available`, `location`, `hours` (up to six `WindHour`s), `lightning`, `turbine_icing`, `ground_icing` and `fog` (runs of risk, each a `Lightning`), `tides` (today the next high and low water, tomorrow that day's), `hub_height` (m, from your WindQuest account, or `None`), `sunrise` and `sunset` (like `07:54`, or `None`) and `waves` (WindQuest's wave forecast as `SeaReading`s, for the same hours plus one more so it covers the CEFAS forecast hours) |
 
-Each `SeaReading` has `time`, `height` (m), `heading` (like `SW`, or `None`) and `level`. Each `WindHour` has `time`, `speed` and `gust` (m/s), `direction` and `level`. Each `Lightning` has `start`, `end` and `level` (`yellow`, `amber` or `red`). Each `Tide` has `time`, `kind` (`High` or `Low`), `height` (m above Chart Datum) and `station`, the tide station WindQuest gives tides for on your account (such as `Ramsgate`), which may not be where your wind locations are. In `get_weather()` each `Tide` also has `surge`: the forecast storm surge at the wind location around that time, in metres, or `None`. Times are in the `TIMEZONE`.
+Each `SeaReading` has `time`, `height` (m), `heading` (like `SW`, or `None`) and `level`. Each `WindHour` has `time`, `speed` and `gust` (m/s), `direction` and `level`, and, when WindQuest gives them, `hub_speed` and `hub_gust` (m/s at the hub height). Each `Lightning` has `start`, `end` and `level` (`yellow`, `amber` or `red`); for `fog`, `yellow` is visibility under 1 km and `red` under 200 m. Each `Tide` has `time`, `kind` (`High` or `Low`), `height` (m above Chart Datum) and `station`, the tide station WindQuest gives tides for on your account (such as `Ramsgate`), which may not be where your wind locations are. In `get_weather()` each `Tide` also has `surge`: the forecast storm surge at the wind location around that time, in metres, or `None`. Times are in the `TIMEZONE`.
 
 Also:
 
@@ -41,7 +41,7 @@ Also:
 - `await weather_assist.get_windquest_service()`: whether WindQuest answers with your key, for health checks.
 - `weather_assist.cefas_page_url()`: the buoy's WaveNet page, for a link.
 - `await weather_assist.get_tides()`: every high and low water WindQuest forecasts, oldest first, as `Tide`s at full precision. Empty when WindQuest isn't set up or doesn't answer. For working out tide heights between them yourself, such as when a boat can reach a shallow spot.
-- `weather_assist.weather_html(weather, tomorrow=False, cefas_url=None)`: the whole work weather (lightning alert, sea state with the chart, wind, tides and a colour key) as HTML cards for a web page, so every site shows it the same way. Add `weather_assist.STYLE` to the page's CSS. The page supplies its own `.card`, `.note`, `.muted`, tables and buttons, and these colours as CSS variables: `--good`, `--warn`, `--danger`, `--muted` and `--line`. `cefas_url` adds a View on Cefas button beside the buoy reading.
+- `weather_assist.weather_html(weather, tomorrow=False, cefas_url=None)`: the whole work weather (lightning, icing and poor visibility alerts, sea state with CEFAS's and WindQuest's wave forecasts side by side and the chart, wind with daylight and hub-height wind (and WindQuest's waves when there's no buoy), tides and a colour key) as HTML cards for a web page, so every site shows it the same way. Add `weather_assist.STYLE` to the page's CSS. The page supplies its own `.card`, `.note`, `.muted`, tables and buttons, and these colours as CSS variables: `--good`, `--warn`, `--danger`, `--muted` and `--line`. `cefas_url` adds a View on Cefas button beside the buoy reading.
 - `await weather_assist.get_water_levels()`: every WindQuest location as a `WaterPoint` (`name`, `latitude`, `longitude`) with its hourly `levels`: each a `WaterLevel` with `time`, `level` (tide plus surge, in metres above mean sea level, not Chart Datum) and `surge`. Better than the tide station for a spot out at sea, because it's forecast there and includes the surge. Empty when WindQuest isn't set up or doesn't answer.
 
 ## Settings
