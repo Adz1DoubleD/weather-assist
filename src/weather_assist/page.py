@@ -7,6 +7,7 @@ headings and buttons) and these colours as CSS variables: --good, --warn,
 
 import base64
 import html
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from weather_assist import FOG
@@ -81,6 +82,17 @@ def weather_html(
     day = report.day or int(tomorrow)
     windquest = {w.time: w for w in wind.waves} if wind is not None else {}
     buoy = {x.time: x for x in sea.forecast} if sea is not None else {}
+    reading = (
+        min(windquest)
+        if sea is not None
+        and sea.now
+        and windquest
+        and min(windquest) not in buoy
+        and timedelta(0) <= min(windquest) - sea.now.time <= timedelta(hours=1)
+        else None
+    )
+    if reading and sea is not None and sea.now:
+        buoy[reading] = sea.now
     headings = any(x.heading for x in buoy.values())
     if windquest or buoy or sea is not None:
         body += (
@@ -118,7 +130,13 @@ def weather_html(
                 + "</table></div>"
                 + (
                     "<p class='muted'>WindQuest is the forecast for your site; "
-                    "Cefas is the buoy's.</p>"
+                    "Cefas is the buoy's"
+                    + (
+                        f", and at {reading:%H:%M} its latest reading"
+                        if reading and sea is not None and sea.now
+                        else ""
+                    )
+                    + ".</p>"
                     if windquest and buoy
                     else "<p class='muted'>The buoy's forecast doesn't reach this "
                     "far yet.</p>"

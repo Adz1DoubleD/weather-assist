@@ -232,6 +232,32 @@ def test_the_sea_card_puts_windquest_waves_beside_cefas():
     assert "WindQuest is the forecast for your site; Cefas is the buoy's." in page
 
 
+def test_the_buoys_latest_reading_fills_the_hour_before_its_forecast():
+    sea = wa.Sea(
+        available=True,
+        now=wa.SeaReading(at(13, 30), 1.1, "S", "yellow"),
+        forecast=[wa.SeaReading(at(15), 1.14, "S", "yellow")],
+    )
+    page = wa.weather_html(
+        report(
+            sea=sea,
+            forecast=wa.Forecast(
+                available=True,
+                waves=[
+                    wa.SeaReading(at(14), 0.9, None, "green"),
+                    wa.SeaReading(at(15), 0.9, None, "green"),
+                ],
+            ),
+        )
+    )
+
+    assert (
+        "<td>14:00</td><td><span class='level green'>0.9 m</span></td>"
+        "<td><span class='level yellow'>1.10 m</span></td><td>S</td>" in page
+    )
+    assert "Cefas is the buoy's, and at 14:00 its latest reading." in page
+
+
 def test_without_windquest_waves_the_sea_card_is_as_before():
     page = wa.weather_html(report())
 
