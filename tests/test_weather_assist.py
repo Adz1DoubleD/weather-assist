@@ -123,7 +123,7 @@ async def test_wind_tomorrow_is_three_hourly_from_six(set_payload):
     f = wqf(times, [10] * 7, [12] * 7, ["SW"] * 7, ["Green"] * 7)
     set_payload(payload([loc("Site 1", f)]))
     with freeze_time(FROZEN):
-        forecast = await wq._get_forecast(tomorrow=True)
+        forecast = await wq._get_forecast(day=1)
 
     assert clock(forecast.hours) == ["06:00", "09:00", "12:00", "15:00"]
 
@@ -206,7 +206,7 @@ async def test_tomorrow_has_that_days_tides_only(set_payload):
     ]
     set_payload(payload([loc("Site 1", f)], tides))
     with freeze_time(FROZEN):
-        forecast = await wq._get_forecast(tomorrow=True)
+        forecast = await wq._get_forecast(day=1)
 
     assert clock(forecast.tides) == ["08:15", "14:57"]
 
@@ -333,7 +333,7 @@ async def test_the_sea_has_the_latest_reading_and_the_forecast(buoy):
 @pytest.mark.asyncio
 async def test_tomorrows_sea_is_three_hourly_with_no_reading_and_no_chart(buoy):
     with freeze_time(FROZEN):
-        sea = await wq._get_sea(tomorrow=True, chart=False)
+        sea = await wq._get_sea(day=1, chart=False)
 
     assert sea.now is None and sea.chart is None
     assert clock(sea.forecast) == ["06:00"]
@@ -553,17 +553,57 @@ async def test_icing_and_fog_come_in_runs_like_lightning(set_payload):
     assert forecast.lightning == []
 
 
-@pytest.mark.parametrize(("tomorrow", "daylight"), [(False, "07:40"), (True, "07:42")])
+@pytest.mark.parametrize(
+    ("day", "sunrise", "sunset"),
+    [(0, "07:40", "17:50"), (1, "07:42", "17:48"), (2, "07:44", "17:46")],
+)
 @pytest.mark.asyncio
 async def test_sunrise_and_sunset_are_for_the_day_shown(
-    set_payload, tomorrow, daylight
+    set_payload, day, sunrise, sunset
 ):
     times = ["2026-10-22 00:00", *hours_today(19), "2026-10-23 06:00"]
     f = wqf(times, [10] * 3, [12] * 3, ["SW"] * 3, ["Green"] * 3)
-    f["DaySummaries"] = {"SunRise": "07:40,07:42", "SunSet": "17:50,17:48"}
+    f["DaySummaries"] = {
+        "SunRise": "07:40,07:42,07:44",
+        "SunSet": "17:50,17:48,17:46",
+    }
     set_payload(payload([loc("Site 1", f)]))
     with freeze_time(FROZEN):
-        forecast = await wq._get_forecast(tomorrow=tomorrow)
+        forecast = await wq._get_forecast(day=day)
 
-    assert forecast.sunrise == daylight
-    assert forecast.sunset == ("17:48" if tomorrow else "17:50")
+    assert (forecast.sunrise, forecast.sunset) == (sunrise, sunset)
+
+
+@pytest.mark.asyncio
+async def test_a_later_day_has_its_own_hours_tides_and_waves(monkeypatch, buoy):
+    monkeypatch.setattr(wq.SETTINGS, "windquest_api_key", "k")
+    monkeypatch.setattr(wq.SETTINGS, "windquest_api_token", "t")
+    times = [f"2026-10-{d} {h:02d}:00" for d in (23, 25) for h in (6, 9)]
+    f = wqf(times, [10, 11, 12, 13], [12] * 4, ["SW"] * 4, ["Green"] * 4)
+    tides = [
+        tide("2026-10-23 07:15:00", "4.01", "HighWater"),
+        tide("2026-10-25 09:40:00", "4.20", "HighWater"),
+    ]
+    wind = payload([loc("Site 1", f)], tides)
+    later = {
+        "value": [
+            *BUOY["value"],
+            {
+                "timestamp": "2026-10-25T09:00:00Z",
+                "isForecast": True,
+                "results": [{"identifier": "Hm0", "value": "1.6"}],
+            },
+        ]
+    }
+
+    async def either(url, **k):
+        return later if "cefas" in url else wind
+
+    monkeypatch.setattr(wq, "fetch", either)
+    with freeze_time(FROZEN):
+        weather = await wq.get_weather(day=3, chart=False)
+
+    assert (weather.day, weather.tomorrow) == (3, False)
+    assert [h.speed for h in weather.forecast.hours] == [12, 13]
+    assert clock(weather.forecast.tides) == ["09:40"]
+    assert [(x.height, x.level) for x in weather.sea.forecast] == [(1.6, "red")]

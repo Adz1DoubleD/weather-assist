@@ -1,7 +1,7 @@
 """The work weather as plain data."""
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 
 
 @dataclass
@@ -109,44 +109,12 @@ class Forecast:
 
 
 @dataclass
-class OutlookDay:
-    """One day of the week ahead: the highest figures between the outlook's start
-    and end hours. wind and gust are in m/s, with level against the wind limits;
-    hub_speed and hub_gust are at the hub height. waves is WindQuest's highest
-    wave forecast and cefas the buoy's, each a SeaReading at its peak hour. risks
-    maps "lightning", "turbine_icing", "ground_icing" and "fog" to the highest
-    level of each that touches those hours. Figures are None when not known."""
-
-    day: date
-    wind: float | None = None
-    gust: float | None = None
-    level: str | None = None
-    hub_speed: float | None = None
-    hub_gust: float | None = None
-    waves: SeaReading | None = None
-    cefas: SeaReading | None = None
-    risks: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass
-class Outlook:
-    """The week ahead, one OutlookDay per day that has figures, from start to end
-    o'clock each day. windquest and cefas are None when not set up and False when
-    they didn't answer."""
-
-    days: list[OutlookDay]
-    start: int = 6
-    end: int = 18
-    hub_height: int | None = None
-    windquest: bool | None = None
-    cefas: bool | None = None
-
-
-@dataclass
 class Weather:
-    """Today's or tomorrow's work weather. sea is None when no buoy is set up and
-    forecast is None when WindQuest isn't."""
+    """One day's work weather. day is how many days from today, and tomorrow is
+    whether that's 1. sea is None when no buoy is set up and forecast is None
+    when WindQuest isn't."""
 
     tomorrow: bool
     sea: Sea | None
     forecast: Forecast | None
+    day: int = 0

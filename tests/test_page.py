@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import pytest
+
 import weather_assist as wa
 
 
@@ -63,6 +65,26 @@ def test_nothing_set_up_shows_nothing_and_outages_are_explained():
     assert "The wave buoy isn't answering right now." in page
     assert "WindQuest isn't answering right now." in page
     assert "class='key'" not in page and "Lightning" not in page
+
+
+@pytest.mark.parametrize(
+    ("day", "message"),
+    [
+        (1, "No wave forecast for tomorrow yet."),
+        (4, "No wave forecast for that day yet."),
+    ],
+)
+def test_a_later_day_without_buoy_figures_says_so(day, message):
+    page = wa.weather_html(
+        report(
+            tomorrow=day == 1,
+            day=day,
+            sea=wa.Sea(available=True),
+            forecast=None,
+        )
+    )
+
+    assert message in page
 
 
 def test_red_lightning_makes_the_alert_red_and_the_style_covers_it():

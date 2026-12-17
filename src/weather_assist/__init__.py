@@ -11,11 +11,9 @@ from zoneinfo import ZoneInfo
 import aiohttp
 import sentry_sdk
 
-from weather_assist.data import (  # noqa: F401
+from weather_assist.data import (
     Forecast,
     Lightning,
-    Outlook,
-    OutlookDay,
     Sea,
     SeaReading,
     Tide,
@@ -72,6 +70,7 @@ HEADINGS = (
 LIMITS = {"wave": (1.1, 1.5), "wind": (12.0, 15.0)}
 LIGHTNING = ("yellow", "amber", "red")
 FOG = [1.0, 0.2]
+DAYS = 7
 
 
 def setup(env_prefix: str = "", **options: Any) -> None:
@@ -176,7 +175,7 @@ def _parse_dt(raw_str: str) -> datetime:
     return datetime.strptime(raw_str, "%Y-%m-%d").replace(tzinfo=UTC)
 
 
-async def _get_sea(hours: int = 6, tomorrow: bool = False, chart: bool = True) -> Sea:
+async def _get_sea(hours: int = 6, day: int = 0, chart: bool = True) -> Sea:
     buoy = SETTINGS.cefas_buoy
     res = await fetch(
         CEFAS_RESULTS_URL.format(buoy=buoy), headers=CEFAS_HEADERS, timeout=20
@@ -206,8 +205,8 @@ async def _get_sea(hours: int = 6, tomorrow: bool = False, chart: bool = True) -
             readings.append((r.get("isForecast", False), reading))
         observed = sorted((x for f, x in readings if not f), key=lambda x: x.time)
         forecast = sorted((x for f, x in readings if f), key=lambda x: x.time)
-        if tomorrow:
-            target = (datetime.now(local) + timedelta(days=1)).date()
+        if day:
+            target = (datetime.now(local) + timedelta(days=day)).date()
             picked = [
                 x
                 for x in forecast
@@ -291,7 +290,7 @@ def _water_levels(wqf: dict) -> list[WaterLevel]:
 
 
 async def _get_forecast(
-    hours: int = 6, location: str | None = None, tomorrow: bool = False
+    hours: int = 6, location: str | None = None, day: int = 0
 ) -> Forecast:
     location = location or SETTINGS.windquest_location
     data = await _windquest()
@@ -324,7 +323,7 @@ async def _get_forecast(
     wqf = loc["WindQuestForecast"]
     local = ZoneInfo(SETTINGS.timezone)
     now = datetime.now(local).replace(minute=0, second=0, microsecond=0)
-    target = (now + timedelta(days=1)).date()
+    target = (now + timedelta(days=day)).date()
     picked: list[WindHour] = []
     sea: list[SeaReading] = []
     numbers: dict[str, list[float | None]] = {}
@@ -368,7 +367,7 @@ async def _get_forecast(
             when = datetime.strptime(t.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=local)
         except ValueError:
             continue
-        if tomorrow:
+        if day:
             if when.date() != target or when.hour < 6 or when.hour % 3:
                 continue
         elif when < now:
@@ -436,8 +435,8 @@ async def _get_forecast(
             hub_height = hub_height or int(float(m.get("WindHeight")))
     sunrise = sunset = None
     with contextlib.suppress(ValueError, IndexError):
-        day = (
-            (target if tomorrow else now.date())
+        index = (
+            target
             - datetime.strptime(
                 wqf["ValidTime"].split(",")[0].strip()[:10], "%Y-%m-%d"
             ).date()
@@ -445,8 +444,8 @@ async def _get_forecast(
         summaries = wqf.get("DaySummaries") or {}
         rises = str(summaries.get("SunRise") or "").split(",")
         sets = str(summaries.get("SunSet") or "").split(",")
-        if day >= 0 and rises[day].strip() and sets[day].strip():
-            sunrise, sunset = rises[day].strip(), sets[day].strip()
+        if index >= 0 and rises[index].strip() and sets[index].strip():
+            sunrise, sunset = rises[index].strip(), sets[index].strip()
 
     levels = _water_levels(wqf)
     tides = [
@@ -465,7 +464,7 @@ async def _get_forecast(
         )
         for t in _tides(data)
     ]
-    if tomorrow:
+    if day:
         tides = [t for t in tides if t.time.date() == target]
     else:
         after = datetime.now(local)
@@ -534,22 +533,24 @@ async def get_water_levels() -> list[WaterPoint]:
 
 
 async def get_weather(
-    tomorrow: bool = False, chart: bool = True, hours: int = 6
+    tomorrow: bool = False, chart: bool = True, hours: int = 6, day: int = 0
 ) -> Weather:
-    """Today's work weather, or tomorrow's from 06:00 every three hours: up to
-    hours of wind and waves, lightning risk, the next tides and, unless chart is
-    False, the CEFAS wave chart as PNG bytes."""
+    """Today's work weather, or a later day's from 06:00 every three hours: up to
+    hours of wind and waves, lightning risk, the tides and, unless chart is False,
+    the CEFAS wave chart as PNG bytes. day is how many days from today, up to
+    DAYS - 1; tomorrow=True is the same as day=1."""
+    day = day or int(tomorrow)
     forecast = (
-        await _get_forecast(hours, tomorrow=tomorrow)
+        await _get_forecast(hours, day=day)
         if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
         else None
     )
     return Weather(
-        tomorrow,
-        await _get_sea(hours, tomorrow, chart) if SETTINGS.cefas_buoy else None,
+        day == 1,
+        await _get_sea(hours, day, chart) if SETTINGS.cefas_buoy else None,
         forecast,
+        day,
     )
 
 
-from weather_assist.outlook import get_outlook  # noqa: E402, F401
-from weather_assist.page import STYLE, outlook_html, weather_html  # noqa: E402, F401
+from weather_assist.page import STYLE, weather_html  # noqa: E402, F401
