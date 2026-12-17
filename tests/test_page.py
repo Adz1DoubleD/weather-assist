@@ -87,7 +87,7 @@ def test_a_later_day_without_buoy_figures_says_so(day, message):
     assert message in page
 
 
-def test_past_the_buoys_forecast_windquests_waves_go_under_wind():
+def test_past_the_buoys_forecast_the_sea_state_is_windquests():
     page = wa.weather_html(
         report(
             day=5,
@@ -97,15 +97,28 @@ def test_past_the_buoys_forecast_windquests_waves_go_under_wind():
                 hours=[wa.WindHour(at(9), 9.5, 12.25, "S", "green")],
                 waves=[wa.SeaReading(at(9), 1.3, None, "yellow")],
             ),
-        )
+        ),
+        cefas_url="https://cefas.test/",
     )
 
     assert (
-        "The buoy's forecast doesn't reach that day yet. WindQuest's waves are "
-        "under Wind." in page
+        "<tr><th>Time</th><th>Waves</th></tr><tr><td>09:00</td>"
+        "<td><span class='level yellow'>1.3 m</span></td></tr>" in page
     )
-    assert "<th>Waves</th>" in page
-    assert "<span class='level yellow'>1.3 m</span>" in page
+    assert "The buoy's forecast doesn't reach this far yet." in page
+    assert "Cefas buoy" not in page and "View on Cefas" not in page
+
+
+def test_the_buoy_and_its_chart_are_for_today_only():
+    today = wa.weather_html(report(), cefas_url="https://cefas.test/")
+    later = wa.weather_html(
+        report(day=2, tomorrow=False), cefas_url="https://cefas.test/"
+    )
+
+    assert today.index("<h2>Sea state</h2>") < today.index("<h2>Cefas buoy</h2>")
+    assert "View on Cefas" in today and "data:image/png" in today
+    assert "<h2>Cefas buoy</h2>" not in later and "data:image/png" not in later
+    assert "<span class='level green'>0.80 m</span>" in later
 
 
 def test_red_lightning_makes_the_alert_red_and_the_style_covers_it():
@@ -163,11 +176,14 @@ def test_hub_wind_daylight_and_waves_without_a_buoy():
     )
 
     assert "<p class='muted'>Daylight 07:54–15:45</p>" in page
-    assert "<th>Gust</th><th>At 90 m</th><th>Waves</th><th>From</th>" in page
+    assert "<th>Gust</th><th>At 90 m</th><th>From</th>" in page
+    assert "<td>11.0 / 15.5 m/s</td><td>SW</td>" in page
     assert (
-        "<td>11.0 / 15.5 m/s</td><td><span class='level yellow'>1.2 m</span></td>"
-        in page
+        "<h2>Sea state</h2><div class='card weather'><div class='table'><table>"
+        "<tr><th>Time</th><th>Waves</th></tr><tr><td>12:00</td>"
+        "<td><span class='level yellow'>1.2 m</span></td></tr>" in page
     )
+    assert "Cefas" not in page
     assert "At hub height: wind / gust." in page
 
 
@@ -204,15 +220,16 @@ def test_the_sea_card_puts_windquest_waves_beside_cefas():
         )
     )
 
-    assert "<th>Time</th><th>Cefas</th><th>WindQuest</th><th>From</th>" in page
+    assert "<th>Time</th><th>WindQuest</th><th>Cefas</th><th>From</th>" in page
     assert (
-        "<td>12:00</td><td><span class='level red'>2.04 m</span></td>"
-        "<td><span class='level red'>1.4 m</span></td><td>W</td>" in page
+        "<td>12:00</td><td><span class='level red'>1.4 m</span></td>"
+        "<td><span class='level red'>2.04 m</span></td><td>W</td>" in page
     )
     assert (
-        "<td>15:00</td><td><span class='level red'>2.43 m</span></td><td></td>" in page
+        "<td>15:00</td><td></td><td><span class='level red'>2.43 m</span></td>"
+        "<td>W</td>" in page
     )
-    assert "WindQuest is the forecast for your site." in page
+    assert "WindQuest is the forecast for your site; Cefas is the buoy's." in page
 
 
 def test_without_windquest_waves_the_sea_card_is_as_before():

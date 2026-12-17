@@ -220,7 +220,7 @@ async def _get_sea(hours: int = 6, day: int = 0, chart: bool = True) -> Sea:
                 now=observed[-1] if observed else None,
                 forecast=[x for x in forecast if x.time > now_hour][:hours],
             )
-    if chart:
+    if chart and not day:
         now = datetime.now(UTC)
         sea.chart = await _fetch_bytes(
             CEFAS_CHART_URL.format(buoy=buoy),
