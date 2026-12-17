@@ -39,6 +39,12 @@ def hours_today(*hh):
     return [f"2026-10-22 {h:02d}:00" for h in hh]
 
 
+@pytest.fixture(autouse=True)
+def fresh_limits(monkeypatch):
+    monkeypatch.setattr(wq, "LIMITS", dict(wq.LIMITS))
+    monkeypatch.setattr(wq, "FOG", list(wq.FOG))
+
+
 @pytest.fixture
 def set_payload(monkeypatch):
     monkeypatch.setattr(wq.SETTINGS, "windquest_api_key", "k")
@@ -74,7 +80,7 @@ async def test_wind_today_skips_past_hours_and_stops_at_hours(set_payload):
 
 
 @pytest.mark.parametrize(
-    ("speed", "level"), [(11.9, "green"), (12, "yellow"), (18, "yellow"), (18.1, "red")]
+    ("speed", "level"), [(11.9, "green"), (12, "yellow"), (15, "yellow"), (15.1, "red")]
 )
 @pytest.mark.asyncio
 async def test_wind_levels_follow_the_limits(set_payload, speed, level):
@@ -84,6 +90,31 @@ async def test_wind_levels_follow_the_limits(set_payload, speed, level):
         forecast = await wq._get_forecast()
 
     assert forecast.hours[0].level == level
+
+
+@pytest.mark.asyncio
+async def test_the_limits_come_from_the_windquest_account(set_payload):
+    f = wqf(hours_today(19), [10], [12], ["SW"], ["Green"])
+    f["SignificantWaveHeight"] = "1.0"
+    f["Visibility"] = "0.4"
+    data = payload([loc("Site 1", f)])
+    data["MetaData"][0]["WeatherWarningLimits"] = {
+        "WindLimitsAmber": "9",
+        "WindLimitsRed": "11",
+        "SigWaveLimitsAmber": "0.5",
+        "SigWaveLimitsRed": "0.9",
+        "VisibilityLimitsAmber": None,
+        "VisibilityLimitsRed": "0.5",
+    }
+    set_payload(data)
+    with freeze_time(FROZEN):
+        forecast = await wq._get_forecast()
+
+    assert wq.LIMITS == {"wind": (9.0, 11.0), "wave": (0.5, 0.9)}
+    assert wq.FOG == [1.0, 0.5]
+    assert forecast.hours[0].level == "yellow"
+    assert forecast.waves[0].level == "red"
+    assert forecast.fog[0].level == "red"
 
 
 @pytest.mark.asyncio
@@ -293,9 +324,9 @@ async def test_the_sea_has_the_latest_reading_and_the_forecast(buoy):
     assert [
         (f"{x.time:%H:%M}", x.height, x.heading, x.level) for x in sea.forecast
     ] == [
-        ("20:00", 1.4, None, "red"),
-        ("06:00", 0.9, None, "yellow"),
-        ("07:00", 1.0, None, "yellow"),
+        ("20:00", 1.4, None, "yellow"),
+        ("06:00", 0.9, None, "green"),
+        ("07:00", 1.0, None, "green"),
     ]
 
 
@@ -466,7 +497,7 @@ async def test_each_hour_has_hub_wind_and_waves_run_an_hour_longer(set_payload):
     f = wqf(hours_today(19, 20, 21), [10] * 3, [12] * 3, ["SW"] * 3, ["Green"] * 3)
     f["WindSpeedHeight_ms"] = "13.04,14.0,15.0"
     f["GustSpeedHeight_ms"] = "17.96,19.0,20.0"
-    f["SignificantWaveHeight"] = "0.7,1.4,0.9"
+    f["SignificantWaveHeight"] = "0.7,1.6,1.2"
     data = payload([loc("Site 1", f)])
     data["MetaData"][0]["WindHeight"] = "90"
     set_payload(data)
@@ -482,8 +513,8 @@ async def test_each_hour_has_hub_wind_and_waves_run_an_hour_longer(set_payload):
         (f"{w.time:%H:%M}", w.height, w.heading, w.level) for w in forecast.waves
     ] == [
         ("19:00", 0.7, None, "green"),
-        ("20:00", 1.4, None, "red"),
-        ("21:00", 0.9, None, "yellow"),
+        ("20:00", 1.6, None, "red"),
+        ("21:00", 1.2, None, "yellow"),
     ]
 
 

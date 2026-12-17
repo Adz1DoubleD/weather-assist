@@ -86,14 +86,20 @@ def test_icing_and_fog_get_their_own_alerts():
                 available=True,
                 turbine_icing=[wa.Lightning(at(6), at(8), "yellow")],
                 ground_icing=[wa.Lightning(at(7), at(7), "red")],
-                fog=[wa.Lightning(at(9), at(10), "yellow")],
+                fog=[
+                    wa.Lightning(at(9), at(10), "yellow"),
+                    wa.Lightning(at(11), at(11), "red"),
+                ],
             )
         )
     )
 
     assert "alert yellow'><b>Turbine icing risk</b><br>Yellow: 06:00–08:00" in page
     assert "alert red'><b>Ground icing risk</b><br>Red: 07:00</div>" in page
-    assert "alert yellow'><b>Poor visibility</b><br>Under 1 km: 09:00–10:00" in page
+    assert (
+        "alert red'><b>Poor visibility</b><br>Under 1 km: 09:00–10:00"
+        "<br>Under 200 m: 11:00</div>" in page
+    )
     assert "Lightning risk" not in page
 
 

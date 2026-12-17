@@ -67,9 +67,9 @@ HEADINGS = (
     "NW",
     "NNW",
 )
-LIMITS = {"wave": (0.8, 1.3), "wind": (12.0, 18.0)}
+LIMITS = {"wave": (1.1, 1.5), "wind": (12.0, 15.0)}
 LIGHTNING = ("yellow", "amber", "red")
-FOG = (1.0, 0.2)
+FOG = [1.0, 0.2]
 
 
 def setup(env_prefix: str = "", **options: Any) -> None:
@@ -295,6 +295,16 @@ async def _get_forecast(
     data = await _windquest()
     if not data or data.get("error"):
         return Forecast(available=False, location=location or "")
+    for m in data.get("MetaData", []):
+        limits = m.get("WeatherWarningLimits") or {}
+        for kind, name in (("wind", "WindLimits"), ("wave", "SigWaveLimits")):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                LIMITS[kind] = (
+                    float(limits[f"{name}Amber"]),
+                    float(limits[f"{name}Red"]),
+                )
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            FOG[1] = float(limits["VisibilityLimitsRed"])
     forecasts = data.get("Forecast", [])
     loc = (
         (
@@ -527,12 +537,15 @@ async def get_weather(
     """Today's work weather, or tomorrow's from 06:00 every three hours: up to
     hours of wind and waves, lightning risk, the next tides and, unless chart is
     False, the CEFAS wave chart as PNG bytes."""
+    forecast = (
+        await _get_forecast(hours, tomorrow=tomorrow)
+        if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
+        else None
+    )
     return Weather(
         tomorrow,
         await _get_sea(hours, tomorrow, chart) if SETTINGS.cefas_buoy else None,
-        await _get_forecast(hours, tomorrow=tomorrow)
-        if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
-        else None,
+        forecast,
     )
 
 

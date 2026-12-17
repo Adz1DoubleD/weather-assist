@@ -5,7 +5,7 @@ Work weather for wind turbine technicians, as plain data you can show in a bot, 
 - **WindQuest**: wind speed, gusts and direction by the hour (also at hub height), wave height, lightning, icing and fog risk, sunrise and sunset, and the high and low waters.
 - **CEFAS WaveNet**: wave height and direction from a wave buoy, its forecast, and its wave chart.
 
-Wind and waves come with a level, `green`, `yellow` or `red`, against the usual working limits (wind 12 and 18 m/s, waves 0.8 and 1.3 m). It has no formatting, Telegram or website code of its own: each app shows the data its own way.
+Wind and waves come with a level, `green`, `yellow` or `red`, against the limits set on your WindQuest account (read each time WindQuest answers; until then wind 12 and 15 m/s, waves 1.1 and 1.5 m). The CEFAS buoy uses the same limits, and poor visibility turns red below the account's visibility limit (200 m until WindQuest answers). It has no formatting, Telegram or website code of its own: each app shows the data its own way.
 
 ## Install
 

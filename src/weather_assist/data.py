@@ -45,7 +45,7 @@ class WindHour:
 class Lightning:
     """A run of hours with a risk, such as lightning or icing, at its highest
     level: "yellow", "amber" or "red". For fog, "yellow" is visibility under 1 km
-    and "red" under 200 m."""
+    and "red" under the visibility limit on your WindQuest account."""
 
     start: datetime
     end: datetime

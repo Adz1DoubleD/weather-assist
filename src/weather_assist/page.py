@@ -9,12 +9,14 @@ import base64
 import html
 from typing import TYPE_CHECKING
 
+from weather_assist import FOG
+
 if TYPE_CHECKING:
     from weather_assist.data import Weather
 
 SURGE_SHOWN = 0.2
 LEVELS = {"green": "Within limits", "yellow": "Near the limit", "red": "Over the limit"}
-FOG_LEVELS = {"yellow": "Under 1 km", "red": "Under 200 m"}
+FOG_LEVELS = {"yellow": "Under 1 km"}
 
 STYLE = """
 .level { white-space: nowrap; }
@@ -51,7 +53,11 @@ def weather_html(
         + "".join(
             "<br>"
             + (
-                FOG_LEVELS.get(x.level, x.level.capitalize())
+                (
+                    f"Under {FOG[1] * 1000:.0f} m"
+                    if x.level == "red"
+                    else FOG_LEVELS.get(x.level, x.level.capitalize())
+                )
                 if title == "Poor visibility"
                 else x.level.capitalize()
             )
