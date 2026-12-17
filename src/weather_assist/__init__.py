@@ -314,6 +314,7 @@ async def _get_forecast(
     now = datetime.now(local).replace(minute=0, second=0, microsecond=0)
     target = (now + timedelta(days=1)).date()
     picked: list[WindHour] = []
+    sea: list[SeaReading] = []
     numbers: dict[str, list[float | None]] = {}
     for name in (
         "WindSpeedHeight_ms",
@@ -360,13 +361,19 @@ async def _get_forecast(
                 continue
         elif when < now:
             continue
+        waves = (numbers["SignificantWaveHeight"][i : i + 1] or [None])[0]
+        if waves is not None:
+            sea.append(
+                SeaReading(when, round(waves, 1), None, _level(round(waves, 1), "wave"))
+            )
+        if len(picked) >= hours:
+            break
         speed = round(float(s), 1)
-        hub_speed, hub_gust, waves, visibility = (
+        hub_speed, hub_gust, visibility = (
             (numbers[name][i : i + 1] or [None])[0]
             for name in (
                 "WindSpeedHeight_ms",
                 "GustSpeedHeight_ms",
-                "SignificantWaveHeight",
                 "Visibility",
             )
         )
@@ -379,8 +386,6 @@ async def _get_forecast(
                 _level(speed, "wind"),
                 None if hub_speed is None else round(hub_speed, 1),
                 None if hub_gust is None else round(hub_gust, 1),
-                None if waves is None else round(waves, 1),
-                None if waves is None else _level(round(waves, 1), "wave"),
             )
         )
         risks = {
@@ -409,8 +414,6 @@ async def _get_forecast(
             elif run:
                 runs[kind].append(run)
                 open_runs[kind] = None
-        if len(picked) >= hours:
-            break
     for kind, run in open_runs.items():
         if run:
             runs[kind].append(run)
@@ -477,6 +480,7 @@ async def _get_forecast(
         hub_height if any(h.hub_speed is not None for h in picked) else None,
         sunrise,
         sunset,
+        sea,
     )
 
 

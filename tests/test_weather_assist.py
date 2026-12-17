@@ -462,23 +462,28 @@ async def test_no_water_levels_without_windquest(monkeypatch, set_payload):
 
 
 @pytest.mark.asyncio
-async def test_each_hour_has_hub_wind_and_waves_with_the_hub_height(set_payload):
-    f = wqf(hours_today(19, 20), [10, 10], [12, 12], ["SW", "SW"], ["Green"] * 2)
-    f["WindSpeedHeight_ms"] = "13.04,14.0"
-    f["GustSpeedHeight_ms"] = "17.96,19.0"
-    f["SignificantWaveHeight"] = "0.7,1.4"
+async def test_each_hour_has_hub_wind_and_waves_run_an_hour_longer(set_payload):
+    f = wqf(hours_today(19, 20, 21), [10] * 3, [12] * 3, ["SW"] * 3, ["Green"] * 3)
+    f["WindSpeedHeight_ms"] = "13.04,14.0,15.0"
+    f["GustSpeedHeight_ms"] = "17.96,19.0,20.0"
+    f["SignificantWaveHeight"] = "0.7,1.4,0.9"
     data = payload([loc("Site 1", f)])
     data["MetaData"][0]["WindHeight"] = "90"
     set_payload(data)
     with freeze_time(FROZEN):
-        forecast = await wq._get_forecast()
+        forecast = await wq._get_forecast(hours=2)
 
     assert forecast.hub_height == 90
+    assert [(h.hub_speed, h.hub_gust) for h in forecast.hours] == [
+        (13.0, 18.0),
+        (14.0, 19.0),
+    ]
     assert [
-        (h.hub_speed, h.hub_gust, h.waves, h.wave_level) for h in forecast.hours
+        (f"{w.time:%H:%M}", w.height, w.heading, w.level) for w in forecast.waves
     ] == [
-        (13.0, 18.0, 0.7, "green"),
-        (14.0, 19.0, 1.4, "red"),
+        ("19:00", 0.7, None, "green"),
+        ("20:00", 1.4, None, "red"),
+        ("21:00", 0.9, None, "yellow"),
     ]
 
 
@@ -494,7 +499,7 @@ async def test_without_the_extra_figures_the_hours_are_as_before(set_payload):
     assert forecast.hours[0] == wq.WindHour(
         forecast.hours[0].time, 10.0, 12.0, "SW", "green"
     )
-    assert forecast.hub_height is None
+    assert forecast.hub_height is None and forecast.waves == []
     assert forecast.sunrise is None and forecast.turbine_icing == forecast.fog == []
 
 

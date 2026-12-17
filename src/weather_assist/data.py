@@ -30,9 +30,7 @@ class Sea:
 class WindHour:
     """One forecast hour. Speeds are in m/s; level is "green", "yellow" or "red"
     against the wind limits. hub_speed and hub_gust are at the hub height on your
-    WindQuest account; waves is the significant wave height in metres, with
-    wave_level against the wave limits. Each is None when WindQuest doesn't give
-    it."""
+    WindQuest account, or None when WindQuest doesn't give them."""
 
     time: datetime
     speed: float
@@ -41,8 +39,6 @@ class WindHour:
     level: str
     hub_speed: float | None = None
     hub_gust: float | None = None
-    waves: float | None = None
-    wave_level: str | None = None
 
 
 @dataclass
@@ -94,7 +90,9 @@ class WaterPoint:
 class Forecast:
     """WindQuest for one location: wind by hour, lightning, icing and fog risk,
     the tides, the hub height in metres and that day's sunrise and sunset (like
-    "07:54"). available is False when WindQuest didn't answer."""
+    "07:54"). waves is WindQuest's wave forecast for the same hours plus one more,
+    so it covers the CEFAS forecast hours too. available is False when WindQuest
+    didn't answer."""
 
     available: bool
     location: str = ""
@@ -107,6 +105,7 @@ class Forecast:
     hub_height: int | None = None
     sunrise: str | None = None
     sunset: str | None = None
+    waves: list[SeaReading] = field(default_factory=list)
 
 
 @dataclass

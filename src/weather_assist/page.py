@@ -73,6 +73,8 @@ def weather_html(
         if runs
     )
     if sea is not None:
+        windquest = {w.time: w for w in (wind.waves if wind is not None else [])}
+        windquest = windquest if any(x.time in windquest for x in sea.forecast) else {}
         cefas = (
             "<a class='button quiet small' href='"
             + html.escape(cefas_url)
@@ -104,15 +106,34 @@ def weather_html(
                 else "No wave readings right now."
                 if not (sea.now or sea.forecast)
                 else (
-                    "<div class='table'><table><tr><th>Time</th><th>Waves</th>"
-                    "<th>From</th></tr>"
+                    "<div class='table'><table><tr><th>Time</th>"
+                    + (
+                        "<th>Cefas</th><th>WindQuest</th>"
+                        if windquest
+                        else "<th>Waves</th>"
+                    )
+                    + "<th>From</th></tr>"
                     + "".join(
                         f"<tr><td>{x.time:%H:%M}</td><td><span class='level "
                         f"{x.level}'>{x.height:.2f} m</span></td>"
-                        f"<td>{x.heading or ''}</td></tr>"
+                        + (
+                            f"<td><span class='level {windquest[x.time].level}'>"
+                            f"{windquest[x.time].height:.1f} m</span></td>"
+                            if x.time in windquest
+                            else "<td></td>"
+                            if windquest
+                            else ""
+                        )
+                        + f"<td>{x.heading or ''}</td></tr>"
                         for x in sea.forecast
                     )
                     + "</table></div>"
+                    + (
+                        "<p class='muted'>Cefas is the buoy's forecast; WindQuest "
+                        "is the forecast for your site.</p>"
+                        if windquest
+                        else ""
+                    )
                     if sea.forecast
                     else ""
                 )
@@ -127,7 +148,7 @@ def weather_html(
         ) + "</div>"
     if wind is not None:
         hub = any(h.hub_speed is not None for h in wind.hours)
-        waves = sea is None and any(h.waves is not None for h in wind.hours)
+        waves = {w.time: w for w in wind.waves} if sea is None else {}
         body += (
             "<h2>Wind</h2><div class='card weather'>"
             + (
@@ -168,9 +189,9 @@ def weather_html(
                         else ""
                     )
                     + (
-                        f"<td><span class='level {h.wave_level}'>{h.waves:.1f} m"
-                        "</span></td>"
-                        if waves and h.waves is not None
+                        f"<td><span class='level {waves[h.time].level}'>"
+                        f"{waves[h.time].height:.1f} m</span></td>"
+                        if h.time in waves
                         else "<td></td>"
                         if waves
                         else ""

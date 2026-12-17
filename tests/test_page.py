@@ -98,13 +98,14 @@ def test_icing_and_fog_get_their_own_alerts():
 
 
 def test_hub_wind_daylight_and_waves_without_a_buoy():
-    hour = wa.WindHour(at(12), 9.5, 12.25, "SW", "green", 11.0, 15.5, 1.2, "yellow")
+    hour = wa.WindHour(at(12), 9.5, 12.25, "SW", "green", 11.0, 15.5)
     page = wa.weather_html(
         report(
             sea=None,
             forecast=wa.Forecast(
                 available=True,
                 hours=[hour],
+                waves=[wa.SeaReading(at(12), 1.2, None, "yellow")],
                 hub_height=90,
                 sunrise="07:54",
                 sunset="15:45",
@@ -122,10 +123,51 @@ def test_hub_wind_daylight_and_waves_without_a_buoy():
 
 
 def test_with_a_buoy_the_wind_table_leaves_waves_to_the_sea_card():
-    hour = wa.WindHour(
-        at(12), 9.5, 12.25, "SW", "green", waves=1.2, wave_level="yellow"
+    hour = wa.WindHour(at(12), 9.5, 12.25, "SW", "green")
+    page = wa.weather_html(
+        report(
+            forecast=wa.Forecast(
+                available=True,
+                hours=[hour],
+                waves=[wa.SeaReading(at(12), 1.2, None, "yellow")],
+            )
+        )
     )
-    page = wa.weather_html(report(forecast=wa.Forecast(available=True, hours=[hour])))
 
     assert "<th>Gust</th><th>From</th>" in page
     assert "Daylight" not in page and "At hub" not in page
+
+
+def test_the_sea_card_puts_windquest_waves_beside_cefas():
+    sea = wa.Sea(
+        available=True,
+        forecast=[
+            wa.SeaReading(at(12), 2.04, "W", "red"),
+            wa.SeaReading(at(15), 2.43, "W", "red"),
+        ],
+    )
+    page = wa.weather_html(
+        report(
+            sea=sea,
+            forecast=wa.Forecast(
+                available=True, waves=[wa.SeaReading(at(12), 1.4, None, "red")]
+            ),
+        )
+    )
+
+    assert "<th>Time</th><th>Cefas</th><th>WindQuest</th><th>From</th>" in page
+    assert (
+        "<td>12:00</td><td><span class='level red'>2.04 m</span></td>"
+        "<td><span class='level red'>1.4 m</span></td><td>W</td>" in page
+    )
+    assert (
+        "<td>15:00</td><td><span class='level red'>2.43 m</span></td><td></td>" in page
+    )
+    assert "WindQuest is the forecast for your site." in page
+
+
+def test_without_windquest_waves_the_sea_card_is_as_before():
+    page = wa.weather_html(report())
+
+    assert "<th>Time</th><th>Waves</th><th>From</th>" in page
+    assert "<th>WindQuest</th>" not in page
