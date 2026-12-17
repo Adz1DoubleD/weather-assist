@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.2.0](https://github.com/Adz1DoubleD/weather-assist/compare/v2.1.0...v2.2.0) (2026-12-17)
+
+
+### Features
+
+* hub-height wind, WindQuest waves, icing and fog alerts, and daylight ([#7](https://github.com/Adz1DoubleD/weather-assist/issues/7)) ([c39ccda](https://github.com/Adz1DoubleD/weather-assist/commit/c39ccdad129519e7be7911b39d1603d5c9034b62))
+* the weather for any day this week ([#8](https://github.com/Adz1DoubleD/weather-assist/issues/8)) ([6730128](https://github.com/Adz1DoubleD/weather-assist/commit/6730128cfb3324a77f8ec8a5ff41eecb27ec7072))
+
 ## [2.1.0](https://github.com/Adz1DoubleD/weather-assist/compare/v2.0.0...v2.1.0) (2026-12-14)
 
 
