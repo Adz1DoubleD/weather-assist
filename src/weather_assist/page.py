@@ -107,10 +107,16 @@ def weather_html(
             + (
                 "The wave buoy isn't answering right now."
                 if not sea.available
-                else "No wave forecast for tomorrow yet."
-                if (tomorrow or report.day == 1) and not sea.forecast
-                else "No wave forecast for that day yet."
-                if report.day and not sea.forecast
+                else (
+                    "The buoy's forecast doesn't reach "
+                    + ("tomorrow" if tomorrow or report.day == 1 else "that day")
+                    + " yet. WindQuest's waves are under Wind."
+                    if wind is not None and wind.waves
+                    else "No wave forecast for "
+                    + ("tomorrow" if tomorrow or report.day == 1 else "that day")
+                    + " yet."
+                )
+                if (tomorrow or report.day) and not sea.forecast
                 else "No wave readings right now."
                 if not (sea.now or sea.forecast)
                 else (
@@ -156,7 +162,9 @@ def weather_html(
         ) + "</div>"
     if wind is not None:
         hub = any(h.hub_speed is not None for h in wind.hours)
-        waves = {w.time: w for w in wind.waves} if sea is None else {}
+        waves = (
+            {w.time: w for w in wind.waves} if sea is None or not sea.forecast else {}
+        )
         body += (
             "<h2>Wind</h2><div class='card weather'>"
             + (

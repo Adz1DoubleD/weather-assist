@@ -87,6 +87,27 @@ def test_a_later_day_without_buoy_figures_says_so(day, message):
     assert message in page
 
 
+def test_past_the_buoys_forecast_windquests_waves_go_under_wind():
+    page = wa.weather_html(
+        report(
+            day=5,
+            sea=wa.Sea(available=True),
+            forecast=wa.Forecast(
+                available=True,
+                hours=[wa.WindHour(at(9), 9.5, 12.25, "S", "green")],
+                waves=[wa.SeaReading(at(9), 1.3, None, "yellow")],
+            ),
+        )
+    )
+
+    assert (
+        "The buoy's forecast doesn't reach that day yet. WindQuest's waves are "
+        "under Wind." in page
+    )
+    assert "<th>Waves</th>" in page
+    assert "<span class='level yellow'>1.3 m</span>" in page
+
+
 def test_red_lightning_makes_the_alert_red_and_the_style_covers_it():
     page = wa.weather_html(
         report(
