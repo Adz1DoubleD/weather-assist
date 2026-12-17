@@ -27,8 +27,8 @@ STYLE = """
 .level.green::before { background: var(--good); }
 .level.yellow::before { background: var(--warn); }
 .level.red::before { background: var(--danger); }
-.alert { border-left: 4px solid var(--warn); }
-.alert.red { border-left-color: var(--danger); }
+.card.alert { border-left: 4px solid var(--warn); }
+.card.alert.red { border-left-color: var(--danger); }
 .weather .now { margin: 0 0 8px; font-size: 1.1rem; display: flex; flex-wrap: wrap;
   align-items: center; justify-content: space-between; gap: 8px 12px; }
 .weather .now a.button { margin: 0 0 0 auto; }
