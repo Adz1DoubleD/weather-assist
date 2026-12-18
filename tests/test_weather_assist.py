@@ -607,3 +607,31 @@ async def test_a_later_day_has_its_own_hours_tides_and_waves(monkeypatch, buoy):
     assert [h.speed for h in weather.forecast.hours] == [12, 13]
     assert clock(weather.forecast.tides) == ["09:40"]
     assert [(x.height, x.level) for x in weather.sea.forecast] == [(1.6, "red")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "problem,reported",
+    [(TimeoutError(), False), (ValueError("our bug"), True)],
+    ids=["service-slow", "our-bug"],
+)
+async def test_a_slow_service_is_a_warning_not_a_sentry_error(
+    monkeypatch, caplog, problem, reported
+):
+    import aiohttp
+
+    sent = []
+
+    class Broken:
+        def __init__(self, *args, **kwargs):
+            raise problem
+
+    monkeypatch.setattr(aiohttp, "ClientSession", Broken)
+    monkeypatch.setattr(wq.sentry_sdk, "capture_exception", sent.append)
+
+    found = await wq.fetch("https://wavenet.cefas.co.uk/x")
+    raw = await wq._fetch_bytes("https://wavenet.cefas.co.uk/x")
+
+    assert found["error"] is True and raw is None
+    assert bool(sent) is reported
+    assert ("wavenet.cefas.co.uk didn't answer" in caplog.text) is not reported
