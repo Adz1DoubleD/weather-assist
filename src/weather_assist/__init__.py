@@ -2,10 +2,12 @@
 as plain data for a host to show its own way, with the CEFAS wave chart."""
 
 import contextlib
+import logging
 import os
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -120,6 +122,9 @@ async def fetch(
                 res = await response.json()
                 return res if isinstance(res, dict) else {"value": res, "status": 200}
             return {"error": True, "status": response.status}
+    except (aiohttp.ClientError, TimeoutError) as e:
+        logging.warning("Weather Assist: %s didn't answer: %r", urlsplit(url).netloc, e)
+        return {"error": True, "status": 999, "message": str(e)}
     except Exception as e:
         sentry_sdk.capture_exception(e)
         return {"error": True, "status": 999, "message": str(e)}
@@ -159,6 +164,9 @@ async def _fetch_bytes(
             session.get(url, headers=headers, params=params) as response,
         ):
             return await response.read() if response.status == 200 else None
+    except (aiohttp.ClientError, TimeoutError) as e:
+        logging.warning("Weather Assist: %s didn't answer: %r", urlsplit(url).netloc, e)
+        return None
     except Exception as e:
         sentry_sdk.capture_exception(e)
         return None
