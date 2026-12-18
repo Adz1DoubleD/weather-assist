@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/Adz1DoubleD/weather-assist/compare/v2.2.0...v2.2.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* CEFAS or WindQuest being slow or down is a log warning, not a Sentry error ([#10](https://github.com/Adz1DoubleD/weather-assist/issues/10)) ([88f4ddf](https://github.com/Adz1DoubleD/weather-assist/commit/88f4ddf5cff1f7f9657f51f5544bb9bdc9c8c83e)), refs [#6](https://github.com/Adz1DoubleD/weather-assist/issues/6)
+
 ## [2.2.0](https://github.com/Adz1DoubleD/weather-assist/compare/v2.1.0...v2.2.0) (2026-12-17)
 
 
