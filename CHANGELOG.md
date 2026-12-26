@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/Adz1DoubleD/weather-assist/compare/v2.2.2...v3.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* the tomorrow argument and the Weather.tomorrow field are gone; pass day=1 and read weather.day instead.
+
+### Features
+
+* day replaces the tomorrow option, and WindQuest hours follow WindQuest's time zone ([#19](https://github.com/Adz1DoubleD/weather-assist/issues/19)) ([2c9d035](https://github.com/Adz1DoubleD/weather-assist/commit/2c9d03569852a333c33f6250a16d6dafc742428f)), refs [#15](https://github.com/Adz1DoubleD/weather-assist/issues/15)
+
 ## [2.2.2](https://github.com/Adz1DoubleD/weather-assist/compare/v2.2.1...v2.2.2) (2026-12-26)
 
 
