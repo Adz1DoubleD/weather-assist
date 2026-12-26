@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/Adz1DoubleD/weather-assist/compare/v3.0.0...v3.0.1) (2026-12-26)
+
+
+### Dependencies
+
+* **deps-dev:** Bump the python group across 1 directory with 2 updates ([#16](https://github.com/Adz1DoubleD/weather-assist/issues/16)) ([2208568](https://github.com/Adz1DoubleD/weather-assist/commit/22085684b38c80da4c4765f3ab0e6314ca619cae))
+
 ## [3.0.0](https://github.com/Adz1DoubleD/weather-assist/compare/v2.2.2...v3.0.0) (2026-12-26)
 
 
