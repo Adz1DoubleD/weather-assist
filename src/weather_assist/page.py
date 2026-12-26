@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 
 SURGE_SHOWN = 0.2
 LEVELS = {"green": "Within limits", "yellow": "Near the limit", "red": "Over the limit"}
-FOG_LEVELS = {"yellow": "Under 1 km"}
 
 STYLE = """
 .level { white-space: nowrap; }
@@ -125,9 +124,7 @@ def day_buttons(day: int, url: str) -> str:
     )
 
 
-def weather_html(
-    report: "Weather", tomorrow: bool = False, cefas_url: str | None = None
-) -> str:
+def weather_html(report: "Weather", cefas_url: str | None = None) -> str:
     """The sea state, wind, lightning risk and tides for one day, as page HTML.
     cefas_url adds a View on Cefas button by the buoy reading. Empty when there
     is nothing to show."""
@@ -142,7 +139,9 @@ def weather_html(
                 (
                     f"Under {FOG[1] * 1000:.0f} m"
                     if x.level == "red"
-                    else FOG_LEVELS.get(x.level, x.level.capitalize())
+                    else f"Under {FOG[0]:g} km"
+                    if x.level == "yellow"
+                    else x.level.capitalize()
                 )
                 if title == "Poor visibility"
                 else x.level.capitalize()
@@ -164,7 +163,7 @@ def weather_html(
         )
         if runs
     )
-    day = report.day or int(tomorrow)
+    day = report.day
     windquest = {w.time: w for w in wind.waves} if wind is not None else {}
     buoy = {x.time: x for x in sea.forecast} if sea is not None else {}
     reading = (
