@@ -2,8 +2,9 @@
 
 weather_html() gives the cards for one day and day_buttons() the buttons to pick
 the day; STYLE is the CSS only these cards need. The host page supplies the rest
-of its look (.card, .note, .muted, .chips, tables, headings and buttons) and these
-colours as CSS variables: --good, --warn, --danger, --muted and --line."""
+of its look (.card, .note, .muted, .plain, .table, .chips with .chip and .chip.on,
+headings, and buttons with .button, .quiet and .small) and these colours as CSS
+variables: --good, --warn, --danger and --muted."""
 
 import base64
 import html
@@ -73,7 +74,7 @@ def day_from(asked: str | None) -> int:
         1
         if asked == "tomorrow"
         else int(asked)
-        if asked and asked.isdigit() and int(asked) < DAYS
+        if asked and asked.isdecimal() and int(asked) < DAYS
         else 0
     )
 
