@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.2](https://github.com/Adz1DoubleD/weather-assist/compare/v2.2.1...v2.2.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* one bad value no longer loses the forecast, and the weather loads faster ([#17](https://github.com/Adz1DoubleD/weather-assist/issues/17)) ([98b9b34](https://github.com/Adz1DoubleD/weather-assist/commit/98b9b344e9a41980b15a6995e2a87b5ad19ff7e1))
+
 ## [2.2.1](https://github.com/Adz1DoubleD/weather-assist/compare/v2.2.0...v2.2.1) (2026-12-18)
 
 
