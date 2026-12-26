@@ -1,8 +1,10 @@
 """Work weather from WindQuest and CEFAS: wind, gusts, lightning, waves and tides,
 as plain data for a host to show its own way, with the CEFAS wave chart."""
 
+import asyncio
 import contextlib
 import logging
+import math
 import os
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -42,6 +44,8 @@ ENV_VARS = {
 
 WINDQUEST_URL = "https://api.weatherquest.co.uk/API/WindQuest/API-Forecast"
 WINDQUEST_TIMEOUT = 30
+WINDQUEST_SHARE_SECONDS = 60
+SHARED: dict[str, Any] = {}
 CEFAS_RESULTS_URL = (
     "https://wavenet-api.cefas.co.uk/api/Detail/Results/{buoy}/INT?showForecast=true"
 )
@@ -51,24 +55,7 @@ CEFAS_HEADERS = {
     "Referer": "https://wavenet.cefas.co.uk/",
     "User-Agent": "Mozilla/5.0",
 }
-HEADINGS = (
-    "N",
-    "NNE",
-    "NE",
-    "ENE",
-    "E",
-    "ESE",
-    "SE",
-    "SSE",
-    "S",
-    "SSW",
-    "SW",
-    "WSW",
-    "W",
-    "WNW",
-    "NW",
-    "NNW",
-)
+HEADINGS = tuple("N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split())
 LIMITS = {"wave": (1.1, 1.5), "wind": (12.0, 15.0)}
 LIGHTNING = ("yellow", "amber", "red")
 FOG = [1.0, 0.2]
@@ -99,7 +86,10 @@ def cefas_page_url() -> str | None:
 
 def is_enabled() -> bool:
     """Whether WindQuest or CEFAS is set up."""
-    return bool(SETTINGS.cefas_buoy or SETTINGS.windquest_api_key)
+    return bool(
+        SETTINGS.cefas_buoy
+        or (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token)
+    )
 
 
 async def fetch(
@@ -130,24 +120,40 @@ async def fetch(
         return {"error": True, "status": 999, "message": str(e)}
 
 
-async def _windquest() -> Any:
-    return await fetch(
-        WINDQUEST_URL,
-        params={
-            "APIKey": SETTINGS.windquest_api_key,
-            "APIToken": SETTINGS.windquest_api_token,
-            "Rand": "0",
-        },
-        timeout=WINDQUEST_TIMEOUT,
-    )
+async def _windquest() -> dict | None:
+    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
+        return None
+    loop = asyncio.get_running_loop()
+    if not (
+        SHARED.get("loop") is loop
+        and loop.time() - SHARED["at"] < WINDQUEST_SHARE_SECONDS
+    ):
+        SHARED.update(
+            loop=loop,
+            at=loop.time(),
+            task=loop.create_task(
+                fetch(
+                    WINDQUEST_URL,
+                    params={
+                        "APIKey": SETTINGS.windquest_api_key,
+                        "APIToken": SETTINGS.windquest_api_token,
+                        "Rand": "0",
+                    },
+                    timeout=WINDQUEST_TIMEOUT,
+                )
+            ),
+        )
+    data = await asyncio.shield(SHARED["task"])
+    if not data or data.get("error"):
+        SHARED.clear()
+        return None
+    return data
 
 
 async def get_windquest_service() -> bool:
     """Whether the WindQuest API answers with the configured key and token."""
-    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
-        return False
     data = await _windquest()
-    return bool(data) and not data.get("error") and bool(data.get("Forecast"))
+    return bool(data and data.get("Forecast"))
 
 
 async def _fetch_bytes(
@@ -186,28 +192,50 @@ def _parse_dt(raw_str: str) -> datetime:
 
 async def _get_sea(hours: int = 6, day: int = 0, chart: bool = True) -> Sea:
     buoy = SETTINGS.cefas_buoy
-    res = await fetch(
-        CEFAS_RESULTS_URL.format(buoy=buoy), headers=CEFAS_HEADERS, timeout=20
+    now = datetime.now(UTC)
+    res, png = await asyncio.gather(
+        fetch(CEFAS_RESULTS_URL.format(buoy=buoy), headers=CEFAS_HEADERS, timeout=20),
+        _fetch_bytes(
+            CEFAS_CHART_URL.format(buoy=buoy),
+            headers=CEFAS_HEADERS,
+            params={
+                "parameterCode": "Hm0",
+                "start": (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S"),
+                "end": (now + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%S"),
+                "showForecast": "true",
+                "showWQ": "true",
+                "multi": "false",
+            },
+            timeout=20,
+        )
+        if chart and not day
+        else asyncio.sleep(0),
     )
     data = None if res.get("error") else res.get("value")
-    if data is None:
+    if not isinstance(data, list):
         sea = Sea(available=False)
     else:
         local = ZoneInfo(SETTINGS.timezone)
         readings = []
         for r in data:
+            if not isinstance(r, dict):
+                continue
             vals = {}
             for p in r.get("results", []):
                 with contextlib.suppress(TypeError, ValueError, KeyError):
                     vals[p["identifier"]] = float(p["value"])
-            if "Hm0" not in vals:
+            if not math.isfinite(vals.get("Hm0", math.nan)):
+                continue
+            try:
+                when = _parse_dt(str(r["timestamp"])).astimezone(local)
+            except (KeyError, ValueError):
                 continue
             height = round(vals["Hm0"], 2)
             reading = SeaReading(
-                _parse_dt(r["timestamp"]).astimezone(local),
+                when,
                 height,
                 HEADINGS[round(vals["W_PDIR"] / 22.5) % 16]
-                if "W_PDIR" in vals
+                if math.isfinite(vals.get("W_PDIR", math.nan))
                 else None,
                 _level(height, "wave"),
             )
@@ -227,23 +255,9 @@ async def _get_sea(hours: int = 6, day: int = 0, chart: bool = True) -> Sea:
             sea = Sea(
                 available=True,
                 now=observed[-1] if observed else None,
-                forecast=[x for x in forecast if x.time > now_hour][:hours],
+                forecast=[x for x in forecast if x.time >= now_hour][:hours],
             )
-    if chart and not day:
-        now = datetime.now(UTC)
-        sea.chart = await _fetch_bytes(
-            CEFAS_CHART_URL.format(buoy=buoy),
-            headers=CEFAS_HEADERS,
-            params={
-                "parameterCode": "Hm0",
-                "start": (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S"),
-                "end": (now + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%S"),
-                "showForecast": "true",
-                "showWQ": "true",
-                "multi": "false",
-            },
-            timeout=20,
-        )
+    sea.chart = png
     return sea
 
 
@@ -303,7 +317,7 @@ async def _get_forecast(
 ) -> Forecast:
     location = location or SETTINGS.windquest_location
     data = await _windquest()
-    if not data or data.get("error"):
+    if not data:
         return Forecast(available=False, location=location or "")
     for m in data.get("MetaData", []):
         limits = m.get("WeatherWarningLimits") or {}
@@ -313,23 +327,36 @@ async def _get_forecast(
                     float(limits[f"{name}Amber"]),
                     float(limits[f"{name}Red"]),
                 )
-        with contextlib.suppress(KeyError, TypeError, ValueError):
-            FOG[1] = float(limits["VisibilityLimitsRed"])
+        for i, name in enumerate(("Amber", "Red")):
+            with contextlib.suppress(KeyError, TypeError, ValueError):
+                FOG[i] = float(limits[f"VisibilityLimits{name}"])
     forecasts = data.get("Forecast", [])
     loc = (
         (
             location
-            and next((f for f in forecasts if f["Location"]["Name"] == location), None)
+            and next(
+                (
+                    f
+                    for f in forecasts
+                    if (f.get("Location") or {}).get("Name") == location
+                ),
+                None,
+            )
         )
         or next(
-            (f for f in forecasts if f["Location"].get("MainLocation") == "1"), None
+            (
+                f
+                for f in forecasts
+                if (f.get("Location") or {}).get("MainLocation") == "1"
+            ),
+            None,
         )
         or (forecasts[0] if forecasts else None)
     )
     if not loc:
         return Forecast(available=False, location=location or "")
 
-    wqf = loc["WindQuestForecast"]
+    wqf = loc.get("WindQuestForecast") or {}
     local = ZoneInfo(SETTINGS.timezone)
     now = datetime.now(local).replace(minute=0, second=0, microsecond=0)
     target = (now + timedelta(days=day)).date()
@@ -362,18 +389,29 @@ async def _get_forecast(
         "fog": [],
     }
     open_runs: dict[str, Lightning | None] = dict.fromkeys(runs)
-    for i, (t, s, g, d, lr) in enumerate(
-        zip(
-            wqf["ValidTime"].split(","),
-            wqf["WindSpeed_ms"].split(","),
-            wqf["GustSpeed_ms"].split(","),
-            wqf["WindDirection"].split(","),
-            wqf["LightningRisk"].split(","),
-            strict=False,
+    columns = {
+        key: str(wqf.get(key) or "").split(",")
+        for key in (
+            "ValidTime",
+            "WindSpeed_ms",
+            "GustSpeed_ms",
+            "WindDirection",
+            "LightningRisk",
         )
-    ):
+    }
+    for i, t in enumerate(columns["ValidTime"]):
+        s, g, d, lr = (
+            (columns[key][i : i + 1] or [""])[0]
+            for key in (
+                "WindSpeed_ms",
+                "GustSpeed_ms",
+                "WindDirection",
+                "LightningRisk",
+            )
+        )
         try:
             when = datetime.strptime(t.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=local)
+            speed, gust = round(float(s), 1), round(float(g), 1)
         except ValueError:
             continue
         if day:
@@ -388,7 +426,6 @@ async def _get_forecast(
             )
         if len(picked) >= hours:
             break
-        speed = round(float(s), 1)
         hub_speed, hub_gust, visibility = (
             (numbers[name][i : i + 1] or [None])[0]
             for name in (
@@ -401,7 +438,7 @@ async def _get_forecast(
             WindHour(
                 when,
                 speed,
-                round(float(g), 1),
+                gust,
                 d,
                 _level(speed, "wind"),
                 None if hub_speed is None else round(hub_speed, 1),
@@ -490,7 +527,7 @@ async def _get_forecast(
         )
     return Forecast(
         True,
-        loc["Location"]["Name"],
+        (loc.get("Location") or {}).get("Name") or location or "",
         picked,
         runs["lightning"],
         tides,
@@ -507,25 +544,16 @@ async def _get_forecast(
 async def get_tides() -> list[Tide]:
     """Every high and low water WindQuest forecasts, oldest first, at full
     precision. Empty when WindQuest isn't set up or doesn't answer."""
-    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
-        return []
     data = await _windquest()
-    if not data or data.get("error"):
-        return []
-    return _tides(data)
+    return _tides(data) if data else []
 
 
 async def get_water_levels() -> list[WaterPoint]:
     """Every WindQuest location with its position and hourly water level (tide plus
     surge, in metres above mean sea level). Empty when WindQuest isn't set up or
     doesn't answer."""
-    if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
-        return []
-    data = await _windquest()
-    if not data or data.get("error"):
-        return []
     points = []
-    for f in data.get("Forecast", []):
+    for f in (await _windquest() or {}).get("Forecast", []):
         place = f.get("Location", {})
         try:
             points.append(
@@ -549,19 +577,15 @@ async def get_weather(
     the CEFAS wave chart as PNG bytes. day is how many days from today, up to
     DAYS - 1; tomorrow=True is the same as day=1."""
     day = day or int(tomorrow)
-    forecast = (
-        await _get_forecast(hours, day=day)
+    forecast, sea = await asyncio.gather(
+        _get_forecast(hours, day=day)
         if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
-        else None
+        else asyncio.sleep(0),
+        _get_sea(hours, day, chart) if SETTINGS.cefas_buoy else asyncio.sleep(0),
     )
     if not day and forecast is not None and forecast.available:
         LATEST["today"] = forecast
-    return Weather(
-        day == 1,
-        await _get_sea(hours, day, chart) if SETTINGS.cefas_buoy else None,
-        forecast,
-        day,
-    )
+    return Weather(day == 1, sea, forecast, day)
 
 
 from weather_assist.page import (  # noqa: E402, F401

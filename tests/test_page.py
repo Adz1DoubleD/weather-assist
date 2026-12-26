@@ -261,7 +261,16 @@ def test_the_buoys_latest_reading_fills_the_hour_before_its_forecast():
 
 @pytest.mark.parametrize(
     ("asked", "day"),
-    [(None, 0), ("", 0), ("tomorrow", 1), ("1", 1), ("6", 6), ("7", 0), ("x", 0)],
+    [
+        (None, 0),
+        ("", 0),
+        ("tomorrow", 1),
+        ("1", 1),
+        ("6", 6),
+        ("7", 0),
+        ("x", 0),
+        ("\u00b2", 0),
+    ],
 )
 def test_day_from_reads_the_days_buttons_link_to(asked, day):
     assert wa.day_from(asked) == day

@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from freezegun import freeze_time
 
@@ -43,6 +45,7 @@ def hours_today(*hh):
 def fresh_limits(monkeypatch):
     monkeypatch.setattr(wq, "LIMITS", dict(wq.LIMITS))
     monkeypatch.setattr(wq, "FOG", list(wq.FOG))
+    wq.SHARED.clear()
 
 
 @pytest.fixture
@@ -63,7 +66,6 @@ def clock(items):
     return [f"{x.time:%H:%M}" for x in items]
 
 
-@pytest.mark.asyncio
 async def test_wind_today_skips_past_hours_and_stops_at_hours(set_payload):
     times = hours_today(17, 18, 19, 20, 21, 22, 23)
     f = wqf(times, [10] * 7, [12] * 7, ["SW"] * 7, ["Green"] * 7)
@@ -82,7 +84,6 @@ async def test_wind_today_skips_past_hours_and_stops_at_hours(set_payload):
 @pytest.mark.parametrize(
     ("speed", "level"), [(11.9, "green"), (12, "yellow"), (15, "yellow"), (15.1, "red")]
 )
-@pytest.mark.asyncio
 async def test_wind_levels_follow_the_limits(set_payload, speed, level):
     f = wqf(hours_today(19), [speed], [speed], ["SW"], ["Green"])
     set_payload(payload([loc("Site 1", f)]))
@@ -92,7 +93,6 @@ async def test_wind_levels_follow_the_limits(set_payload, speed, level):
     assert forecast.hours[0].level == level
 
 
-@pytest.mark.asyncio
 async def test_the_limits_come_from_the_windquest_account(set_payload):
     f = wqf(hours_today(19), [10], [12], ["SW"], ["Green"])
     f["SignificantWaveHeight"] = "1.0"
@@ -117,7 +117,6 @@ async def test_the_limits_come_from_the_windquest_account(set_payload):
     assert forecast.fog[0].level == "red"
 
 
-@pytest.mark.asyncio
 async def test_wind_tomorrow_is_three_hourly_from_six(set_payload):
     times = [f"2026-10-23 {h:02d}:00" for h in (5, 6, 7, 8, 9, 12, 15)]
     f = wqf(times, [10] * 7, [12] * 7, ["SW"] * 7, ["Green"] * 7)
@@ -128,7 +127,6 @@ async def test_wind_tomorrow_is_three_hourly_from_six(set_payload):
     assert clock(forecast.hours) == ["06:00", "09:00", "12:00", "15:00"]
 
 
-@pytest.mark.asyncio
 async def test_no_lightning_when_all_green(set_payload):
     f = wqf(hours_today(19, 20), [10, 10], [12, 12], ["SW", "SW"], ["Green", "Green"])
     set_payload(payload([loc("Site 1", f)]))
@@ -138,7 +136,6 @@ async def test_no_lightning_when_all_green(set_payload):
     assert forecast.lightning == []
 
 
-@pytest.mark.asyncio
 async def test_lightning_runs_keep_their_peak_level(set_payload):
     times = hours_today(19, 20, 21, 22, 23) + ["2026-10-23 00:00"]
     f = wqf(
@@ -160,7 +157,6 @@ async def test_lightning_runs_keep_their_peak_level(set_payload):
     ]
 
 
-@pytest.mark.asyncio
 async def test_a_lightning_run_open_at_the_last_hour_is_kept(set_payload):
     f = wqf(
         hours_today(19, 20, 21),
@@ -178,7 +174,6 @@ async def test_a_lightning_run_open_at_the_last_hour_is_kept(set_payload):
     ]
 
 
-@pytest.mark.asyncio
 async def test_today_has_the_next_high_and_low_water_in_order(set_payload):
     f = wqf(hours_today(19), [10], [12], ["SW"], ["Green"])
     tides = [
@@ -196,7 +191,6 @@ async def test_today_has_the_next_high_and_low_water_in_order(set_payload):
     ]
 
 
-@pytest.mark.asyncio
 async def test_tomorrow_has_that_days_tides_only(set_payload):
     f = wqf(["2026-10-23 06:00"], [10], [12], ["SW"], ["Green"])
     tides = [
@@ -211,7 +205,6 @@ async def test_tomorrow_has_that_days_tides_only(set_payload):
     assert clock(forecast.tides) == ["08:15", "14:57"]
 
 
-@pytest.mark.asyncio
 async def test_a_named_location_wins_then_the_main_one(set_payload):
     f = wqf(hours_today(19), [10], [12], ["SW"], ["Green"])
     set_payload(payload([loc("Main Site", f, main="1"), loc("Site 1", f)]))
@@ -224,7 +217,6 @@ async def test_a_named_location_wins_then_the_main_one(set_payload):
 
 
 @pytest.mark.parametrize("data", [{"error": True}, payload([])])
-@pytest.mark.asyncio
 async def test_wind_is_unavailable_when_windquest_fails(set_payload, data):
     set_payload(data)
     with freeze_time(FROZEN):
@@ -234,17 +226,22 @@ async def test_wind_is_unavailable_when_windquest_fails(set_payload, data):
 
 
 @pytest.mark.parametrize(
-    "buoy, key, enabled",
-    [(None, None, False), ("BUOY1", None, True), (None, "k", True)],
+    "buoy, key, token, enabled",
+    [
+        (None, None, None, False),
+        ("BUOY1", None, None, True),
+        (None, "k", None, False),
+        (None, "k", "t", True),
+    ],
 )
-def test_weather_enabled_only_when_configured(monkeypatch, buoy, key, enabled):
+def test_weather_enabled_only_when_configured(monkeypatch, buoy, key, token, enabled):
     monkeypatch.setattr(wq.SETTINGS, "cefas_buoy", buoy)
     monkeypatch.setattr(wq.SETTINGS, "windquest_api_key", key)
+    monkeypatch.setattr(wq.SETTINGS, "windquest_api_token", token)
 
     assert wq.is_enabled() is enabled
 
 
-@pytest.mark.asyncio
 async def test_nothing_is_fetched_for_what_is_not_set_up(monkeypatch):
     async def must_not_fetch(*a, **k):
         raise AssertionError("nothing is set up, must not fetch")
@@ -303,7 +300,6 @@ def buoy(monkeypatch):
     return urls
 
 
-@pytest.mark.asyncio
 async def test_the_sea_has_the_latest_reading_and_the_forecast(buoy):
     with freeze_time(FROZEN):
         sea = await wq._get_sea()
@@ -330,7 +326,6 @@ async def test_the_sea_has_the_latest_reading_and_the_forecast(buoy):
     ]
 
 
-@pytest.mark.asyncio
 async def test_tomorrows_sea_is_three_hourly_with_no_reading_and_no_chart(buoy):
     with freeze_time(FROZEN):
         sea = await wq._get_sea(day=1, chart=False)
@@ -339,7 +334,6 @@ async def test_tomorrows_sea_is_three_hourly_with_no_reading_and_no_chart(buoy):
     assert clock(sea.forecast) == ["06:00"]
 
 
-@pytest.mark.asyncio
 async def test_the_sea_is_unavailable_when_cefas_fails(monkeypatch):
     monkeypatch.setattr(wq.SETTINGS, "cefas_buoy", "BUOY1")
 
@@ -351,7 +345,6 @@ async def test_the_sea_is_unavailable_when_cefas_fails(monkeypatch):
     assert await wq._get_sea(chart=False) == wq.Sea(available=False)
 
 
-@pytest.mark.asyncio
 async def test_get_weather_brings_both_together(monkeypatch, buoy):
     monkeypatch.setattr(wq.SETTINGS, "windquest_api_key", "k")
     monkeypatch.setattr(wq.SETTINGS, "windquest_api_token", "t")
@@ -399,7 +392,6 @@ def test_nothing_is_enabled_without_settings(monkeypatch):
     assert wq.cefas_page_url() is None
 
 
-@pytest.mark.asyncio
 async def test_get_tides_gives_every_high_and_low_in_local_time(set_payload):
     set_payload(
         payload(
@@ -422,7 +414,6 @@ async def test_get_tides_gives_every_high_and_low_in_local_time(set_payload):
     assert {t.station for t in tides} == {"Ramsgate"}
 
 
-@pytest.mark.asyncio
 async def test_get_tides_is_empty_without_windquest(monkeypatch, set_payload):
     set_payload({"error": True, "status": 500})
     assert await wq.get_tides() == []
@@ -439,7 +430,6 @@ def with_levels(forecast, levels, surges):
     }
 
 
-@pytest.mark.asyncio
 async def test_each_tide_carries_the_surge_at_that_hour(set_payload):
     f = with_levels(
         wqf(hours_today(19, 20, 21, 22), [10] * 4, [12] * 4, ["SW"] * 4, ["Green"] * 4),
@@ -460,7 +450,6 @@ async def test_each_tide_carries_the_surge_at_that_hour(set_payload):
     ]
 
 
-@pytest.mark.asyncio
 async def test_get_water_levels_gives_each_place_and_its_hours(set_payload):
     f = with_levels(
         wqf(hours_today(19, 20, 21), [10] * 3, [12] * 3, ["SW"] * 3, ["Green"] * 3),
@@ -483,7 +472,6 @@ async def test_get_water_levels_gives_each_place_and_its_hours(set_payload):
     assert points[0].levels[0].time.tzinfo is not None
 
 
-@pytest.mark.asyncio
 async def test_no_water_levels_without_windquest(monkeypatch, set_payload):
     set_payload({"error": True})
     assert await wq.get_water_levels() == []
@@ -492,7 +480,6 @@ async def test_no_water_levels_without_windquest(monkeypatch, set_payload):
     assert await wq.get_water_levels() == []
 
 
-@pytest.mark.asyncio
 async def test_each_hour_has_hub_wind_and_waves_run_an_hour_longer(set_payload):
     f = wqf(hours_today(19, 20, 21), [10] * 3, [12] * 3, ["SW"] * 3, ["Green"] * 3)
     f["WindSpeedHeight_ms"] = "13.04,14.0,15.0"
@@ -518,7 +505,6 @@ async def test_each_hour_has_hub_wind_and_waves_run_an_hour_longer(set_payload):
     ]
 
 
-@pytest.mark.asyncio
 async def test_without_the_extra_figures_the_hours_are_as_before(set_payload):
     f = wqf(hours_today(19), [10], [12], ["SW"], ["Green"])
     data = payload([loc("Site 1", f)])
@@ -534,7 +520,6 @@ async def test_without_the_extra_figures_the_hours_are_as_before(set_payload):
     assert forecast.sunrise is None and forecast.turbine_icing == forecast.fog == []
 
 
-@pytest.mark.asyncio
 async def test_icing_and_fog_come_in_runs_like_lightning(set_payload):
     f = wqf(hours_today(19, 20, 21, 22), [10] * 4, [12] * 4, ["SW"] * 4, ["Green"] * 4)
     f["TurbineIcingRisk"] = "Yellow,Amber,Green,Green"
@@ -557,7 +542,6 @@ async def test_icing_and_fog_come_in_runs_like_lightning(set_payload):
     ("day", "sunrise", "sunset"),
     [(0, "07:40", "17:50"), (1, "07:42", "17:48"), (2, "07:44", "17:46")],
 )
-@pytest.mark.asyncio
 async def test_sunrise_and_sunset_are_for_the_day_shown(
     set_payload, day, sunrise, sunset
 ):
@@ -574,7 +558,6 @@ async def test_sunrise_and_sunset_are_for_the_day_shown(
     assert (forecast.sunrise, forecast.sunset) == (sunrise, sunset)
 
 
-@pytest.mark.asyncio
 async def test_a_later_day_has_its_own_hours_tides_and_waves(monkeypatch, buoy):
     monkeypatch.setattr(wq.SETTINGS, "windquest_api_key", "k")
     monkeypatch.setattr(wq.SETTINGS, "windquest_api_token", "t")
@@ -609,7 +592,6 @@ async def test_a_later_day_has_its_own_hours_tides_and_waves(monkeypatch, buoy):
     assert [(x.height, x.level) for x in weather.sea.forecast] == [(1.6, "red")]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "problem,reported",
     [(TimeoutError(), False), (ValueError("our bug"), True)],
@@ -635,3 +617,72 @@ async def test_a_slow_service_is_a_warning_not_a_sentry_error(
     assert found["error"] is True and raw is None
     assert bool(sent) is reported
     assert ("wavenet.cefas.co.uk didn't answer" in caplog.text) is not reported
+
+
+async def test_one_bad_hour_is_skipped_not_the_whole_forecast(set_payload):
+    hours = hours_today(19, 20, 21)
+    set_payload(
+        payload(
+            [
+                {"Location": {"Name": "Broken"}},
+                loc(
+                    "Site", wqf(hours, [5, "", 7], [8, 9, None], ["N", "E"], ["x"]), "1"
+                ),
+            ]
+        )
+    )
+    with freeze_time(FROZEN):
+        forecast = await wq._get_forecast()
+
+    assert forecast.location == "Site"
+    assert [(h.time.hour, h.speed, h.direction) for h in forecast.hours] == [
+        (19, 5.0, "N")
+    ]
+
+
+async def test_a_buoy_row_without_a_time_or_direction_is_handled(monkeypatch, buoy):
+    rows = [
+        {"results": [{"identifier": "Hm0", "value": "0.5"}], "isForecast": True},
+        {
+            "timestamp": "2026-10-22T20:00:00Z",
+            "isForecast": True,
+            "results": [
+                {"identifier": "Hm0", "value": "0.7"},
+                {"identifier": "W_PDIR", "value": "NaN"},
+            ],
+        },
+        "junk",
+    ]
+
+    async def fake_fetch(url, **k):
+        return {"value": rows, "status": 200}
+
+    monkeypatch.setattr(wq, "fetch", fake_fetch)
+    with freeze_time(FROZEN):
+        sea = await wq._get_sea()
+
+    assert [(x.time.hour, x.height, x.heading) for x in sea.forecast] == [
+        (20, 0.7, None)
+    ]
+
+
+async def test_windquest_is_fetched_once_for_tides_and_water_levels(set_payload):
+    calls = []
+
+    async def counted(*a, **k):
+        calls.append(1)
+        return payload([], [tide("2026-10-22 20:00:00", 4.1, "HighWater")])
+
+    set_payload(None)
+    wq.fetch = counted
+    tides, levels = await asyncio.gather(wq.get_tides(), wq.get_water_levels())
+
+    assert len(calls) == 1
+    assert [t.height for t in tides] == [4.1] and levels == []
+
+
+async def test_a_failed_windquest_reply_is_not_kept(set_payload):
+    set_payload({"error": True})
+    assert await wq.get_tides() == []
+    set_payload(payload([], [tide("2026-10-22 20:00:00", 4.1, "HighWater")]))
+    assert [t.height for t in await wq.get_tides()] == [4.1]
