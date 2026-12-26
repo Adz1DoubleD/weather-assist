@@ -3,17 +3,12 @@ as plain data for a host to show its own way, with the CEFAS wave chart."""
 
 import asyncio
 import contextlib
-import logging
 import math
 import os
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
-
-import aiohttp
-import sentry_sdk
 
 from weather_assist.data import (
     Forecast,
@@ -26,6 +21,7 @@ from weather_assist.data import (
     Weather,
     WindHour,
 )
+from weather_assist.http import _fetch_bytes, fetch
 
 SETTINGS = SimpleNamespace(
     cefas_buoy=None,
@@ -56,9 +52,11 @@ CEFAS_HEADERS = {
     "User-Agent": "Mozilla/5.0",
 }
 HEADINGS = tuple("N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split())
-LIMITS = {"wave": (1.1, 1.5), "wind": (12.0, 15.0)}
+DEFAULT_LIMITS = {"wave": (1.1, 1.5), "wind": (12.0, 15.0)}
+DEFAULT_FOG = (1.0, 0.2)
+LIMITS = dict(DEFAULT_LIMITS)
 LIGHTNING = ("yellow", "amber", "red")
-FOG = [1.0, 0.2]
+FOG = list(DEFAULT_FOG)
 DAYS = 7
 LATEST: dict[str, Forecast] = {}
 
@@ -92,34 +90,6 @@ def is_enabled() -> bool:
     )
 
 
-async def fetch(
-    url: str,
-    headers: dict[str, str] | None = None,
-    params: dict[str, Any] | None = None,
-    timeout: int = 5,
-) -> Any:
-    try:
-        async with (
-            aiohttp.ClientSession() as session,
-            session.get(
-                url,
-                headers=headers,
-                params=params,
-                timeout=aiohttp.ClientTimeout(total=timeout),
-            ) as response,
-        ):
-            if response.status == 200:
-                res = await response.json()
-                return res if isinstance(res, dict) else {"value": res, "status": 200}
-            return {"error": True, "status": response.status}
-    except (aiohttp.ClientError, TimeoutError) as e:
-        logging.warning("Weather Assist: %s didn't answer: %r", urlsplit(url).netloc, e)
-        return {"error": True, "status": 999, "message": str(e)}
-    except Exception as e:
-        sentry_sdk.capture_exception(e)
-        return {"error": True, "status": 999, "message": str(e)}
-
-
 async def _windquest() -> dict | None:
     if not (SETTINGS.windquest_api_key and SETTINGS.windquest_api_token):
         return None
@@ -147,6 +117,12 @@ async def _windquest() -> dict | None:
     if not data or data.get("error"):
         SHARED.clear()
         return None
+    data["zone"] = ZoneInfo(
+        next(
+            (str(m["Timezone"]) for m in data.get("MetaData", []) if m.get("Timezone")),
+            SETTINGS.timezone,
+        )
+    )
     return data
 
 
@@ -154,28 +130,6 @@ async def get_windquest_service() -> bool:
     """Whether the WindQuest API answers with the configured key and token."""
     data = await _windquest()
     return bool(data and data.get("Forecast"))
-
-
-async def _fetch_bytes(
-    url: str,
-    headers: dict[str, str] | None = None,
-    params: dict[str, Any] | None = None,
-    timeout: int = 5,
-) -> bytes | None:
-    try:
-        async with (
-            aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=timeout)
-            ) as session,
-            session.get(url, headers=headers, params=params) as response,
-        ):
-            return await response.read() if response.status == 200 else None
-    except (aiohttp.ClientError, TimeoutError) as e:
-        logging.warning("Weather Assist: %s didn't answer: %r", urlsplit(url).netloc, e)
-        return None
-    except Exception as e:
-        sentry_sdk.capture_exception(e)
-        return None
 
 
 def _level(value: float, kind: str) -> str:
@@ -288,7 +242,7 @@ def _tides(data: dict) -> list[Tide]:
     return sorted(tides, key=lambda t: t.time)
 
 
-def _water_levels(wqf: dict) -> list[WaterLevel]:
+def _water_levels(wqf: dict, zone: ZoneInfo) -> list[WaterLevel]:
     local = ZoneInfo(SETTINGS.timezone)
     levels = []
     for t, level, surge in zip(
@@ -300,9 +254,9 @@ def _water_levels(wqf: dict) -> list[WaterLevel]:
         try:
             levels.append(
                 WaterLevel(
-                    datetime.strptime(t.strip(), "%Y-%m-%d %H:%M").replace(
-                        tzinfo=local
-                    ),
+                    datetime.strptime(t.strip(), "%Y-%m-%d %H:%M")
+                    .replace(tzinfo=zone)
+                    .astimezone(local),
                     float(level),
                     float(surge),
                 )
@@ -319,17 +273,21 @@ async def _get_forecast(
     data = await _windquest()
     if not data:
         return Forecast(available=False, location=location or "")
+    limits_now = dict(DEFAULT_LIMITS)
+    fog_now = list(DEFAULT_FOG)
     for m in data.get("MetaData", []):
         limits = m.get("WeatherWarningLimits") or {}
         for kind, name in (("wind", "WindLimits"), ("wave", "SigWaveLimits")):
             with contextlib.suppress(KeyError, TypeError, ValueError):
-                LIMITS[kind] = (
+                limits_now[kind] = (
                     float(limits[f"{name}Amber"]),
                     float(limits[f"{name}Red"]),
                 )
         for i, name in enumerate(("Amber", "Red")):
             with contextlib.suppress(KeyError, TypeError, ValueError):
-                FOG[i] = float(limits[f"VisibilityLimits{name}"])
+                fog_now[i] = float(limits[f"VisibilityLimits{name}"])
+    LIMITS.update(limits_now)
+    FOG[:] = fog_now
     forecasts = data.get("Forecast", [])
     loc = (
         (
@@ -410,7 +368,11 @@ async def _get_forecast(
             )
         )
         try:
-            when = datetime.strptime(t.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=local)
+            when = (
+                datetime.strptime(t.strip(), "%Y-%m-%d %H:%M")
+                .replace(tzinfo=data["zone"])
+                .astimezone(local)
+            )
             speed, gust = round(float(s), 1), round(float(g), 1)
         except ValueError:
             continue
@@ -493,7 +455,7 @@ async def _get_forecast(
         if index >= 0 and rises[index].strip() and sets[index].strip():
             sunrise, sunset = rises[index].strip(), sets[index].strip()
 
-    levels = _water_levels(wqf)
+    levels = _water_levels(wqf, data["zone"])
     tides = [
         Tide(
             t.time,
@@ -552,8 +514,9 @@ async def get_water_levels() -> list[WaterPoint]:
     """Every WindQuest location with its position and hourly water level (tide plus
     surge, in metres above mean sea level). Empty when WindQuest isn't set up or
     doesn't answer."""
+    data = await _windquest() or {}
     points = []
-    for f in (await _windquest() or {}).get("Forecast", []):
+    for f in data.get("Forecast", []):
         place = f.get("Location", {})
         try:
             points.append(
@@ -561,7 +524,7 @@ async def get_water_levels() -> list[WaterPoint]:
                     place["Name"],
                     float(place["Coordinates"]["Latitude"]),
                     float(place["Coordinates"]["Longitude"]),
-                    _water_levels(f.get("WindQuestForecast", {})),
+                    _water_levels(f.get("WindQuestForecast", {}), data["zone"]),
                 )
             )
         except (KeyError, ValueError, TypeError):
@@ -569,14 +532,11 @@ async def get_water_levels() -> list[WaterPoint]:
     return points
 
 
-async def get_weather(
-    tomorrow: bool = False, chart: bool = True, hours: int = 6, day: int = 0
-) -> Weather:
+async def get_weather(chart: bool = True, hours: int = 6, day: int = 0) -> Weather:
     """Today's work weather, or a later day's from 06:00 every three hours: up to
     hours of wind and waves, lightning risk, the tides and, unless chart is False,
     the CEFAS wave chart as PNG bytes. day is how many days from today, up to
-    DAYS - 1; tomorrow=True is the same as day=1."""
-    day = day or int(tomorrow)
+    DAYS - 1."""
     forecast, sea = await asyncio.gather(
         _get_forecast(hours, day=day)
         if SETTINGS.windquest_api_key and SETTINGS.windquest_api_token
@@ -585,7 +545,7 @@ async def get_weather(
     )
     if not day and forecast is not None and forecast.available:
         LATEST["today"] = forecast
-    return Weather(day == 1, sea, forecast, day)
+    return Weather(sea, forecast, day)
 
 
 from weather_assist.page import (  # noqa: E402, F401

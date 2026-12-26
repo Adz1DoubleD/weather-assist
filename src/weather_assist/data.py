@@ -110,11 +110,9 @@ class Forecast:
 
 @dataclass
 class Weather:
-    """One day's work weather. day is how many days from today, and tomorrow is
-    whether that's 1. sea is None when no buoy is set up and forecast is None
-    when WindQuest isn't."""
+    """One day's work weather. day is how many days from today. sea is None
+    when no buoy is set up and forecast is None when WindQuest isn't."""
 
-    tomorrow: bool
     sea: Sea | None
     forecast: Forecast | None
     day: int = 0

@@ -116,6 +116,14 @@ async def test_the_limits_come_from_the_windquest_account(set_payload):
     assert forecast.waves[0].level == "red"
     assert forecast.fog[0].level == "red"
 
+    wq.SHARED.clear()
+    set_payload(payload([loc("Site 1", f)]))
+    with freeze_time(FROZEN):
+        await wq._get_forecast()
+
+    assert wq.LIMITS == wq.DEFAULT_LIMITS
+    assert wq.FOG == [1.0, 0.2]
+
 
 async def test_wind_tomorrow_is_three_hourly_from_six(set_payload):
     times = [f"2026-10-23 {h:02d}:00" for h in (5, 6, 7, 8, 9, 12, 15)]
@@ -250,7 +258,7 @@ async def test_nothing_is_fetched_for_what_is_not_set_up(monkeypatch):
         monkeypatch.setattr(wq.SETTINGS, name, None)
     monkeypatch.setattr(wq, "fetch", must_not_fetch)
 
-    assert await wq.get_weather() == wq.Weather(False, None, None)
+    assert await wq.get_weather() == wq.Weather(None, None)
 
 
 BUOY = {
@@ -357,7 +365,7 @@ async def test_get_weather_brings_both_together(monkeypatch, buoy):
     with freeze_time(FROZEN):
         weather = await wq.get_weather(chart=False)
 
-    assert weather.tomorrow is False
+    assert weather.day == 0
     assert weather.sea is not None and weather.sea.now is not None
     assert weather.forecast is not None and clock(weather.forecast.hours) == ["19:00"]
 
@@ -586,7 +594,7 @@ async def test_a_later_day_has_its_own_hours_tides_and_waves(monkeypatch, buoy):
     with freeze_time(FROZEN):
         weather = await wq.get_weather(day=3, chart=False)
 
-    assert (weather.day, weather.tomorrow) == (3, False)
+    assert weather.day == 3
     assert [h.speed for h in weather.forecast.hours] == [12, 13]
     assert clock(weather.forecast.tides) == ["09:40"]
     assert [(x.height, x.level) for x in weather.sea.forecast] == [(1.6, "red")]
@@ -609,7 +617,7 @@ async def test_a_slow_service_is_a_warning_not_a_sentry_error(
             raise problem
 
     monkeypatch.setattr(aiohttp, "ClientSession", Broken)
-    monkeypatch.setattr(wq.sentry_sdk, "capture_exception", sent.append)
+    monkeypatch.setattr(wq.http.sentry_sdk, "capture_exception", sent.append)
 
     found = await wq.fetch("https://wavenet.cefas.co.uk/x")
     raw = await wq._fetch_bytes("https://wavenet.cefas.co.uk/x")
@@ -686,3 +694,22 @@ async def test_a_failed_windquest_reply_is_not_kept(set_payload):
     assert await wq.get_tides() == []
     set_payload(payload([], [tide("2026-10-22 20:00:00", 4.1, "HighWater")]))
     assert [t.height for t in await wq.get_tides()] == [4.1]
+
+
+async def test_windquest_hours_are_read_in_windquests_time_zone(
+    monkeypatch, set_payload
+):
+    monkeypatch.setattr(wq.SETTINGS, "timezone", "UTC")
+    f = wqf(hours_today(20), [5], [8], ["N"], ["Green"])
+    f["StillWaterLevel"] = "1.5"
+    f["SeaSurge"] = "0.1"
+    data = payload([loc("Site", f, "1")])
+    data["MetaData"][0]["Timezone"] = "Europe/London"
+    data["Forecast"][0]["Location"]["Coordinates"] = {"Latitude": 1, "Longitude": 2}
+    set_payload(data)
+    with freeze_time(FROZEN):
+        forecast = await wq._get_forecast()
+        points = await wq.get_water_levels()
+
+    assert clock(forecast.hours) == ["19:00"]
+    assert clock(points[0].levels) == ["19:00"]

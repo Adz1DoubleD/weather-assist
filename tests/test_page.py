@@ -27,7 +27,7 @@ def report(**changes):
             wa.Tide(at(12, 20), "Low", 0.9, "Ramsgate", 0.1),
         ],
     )
-    values = {"tomorrow": False, "sea": sea, "forecast": forecast, **changes}
+    values = {"sea": sea, "forecast": forecast, **changes}
     return wa.Weather(**values)
 
 
@@ -59,8 +59,8 @@ def test_nothing_set_up_shows_nothing_and_outages_are_explained():
         report(
             sea=wa.Sea(available=False),
             forecast=wa.Forecast(available=False),
+            day=1,
         ),
-        tomorrow=True,
     )
 
     assert "The wave buoy isn't answering right now." in page
@@ -78,7 +78,6 @@ def test_nothing_set_up_shows_nothing_and_outages_are_explained():
 def test_a_later_day_without_buoy_figures_says_so(day, message):
     page = wa.weather_html(
         report(
-            tomorrow=day == 1,
             day=day,
             sea=wa.Sea(available=True),
             forecast=None,
@@ -112,9 +111,7 @@ def test_past_the_buoys_forecast_the_sea_state_is_windquests():
 
 def test_the_buoy_and_its_chart_are_for_today_only():
     today = wa.weather_html(report(), cefas_url="https://cefas.test/")
-    later = wa.weather_html(
-        report(day=2, tomorrow=False), cefas_url="https://cefas.test/"
-    )
+    later = wa.weather_html(report(day=2), cefas_url="https://cefas.test/")
 
     assert today.index("<h2>Sea state</h2>") < today.index("<h2>Cefas buoy</h2>")
     assert "View on Cefas" in today and "data:image/png" in today
